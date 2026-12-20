@@ -17,7 +17,80 @@ A smart system for campus parking and EV charging, used by **students, staff and
 
 ## Tech stack
 
-React (Vite) Progressive Web App for web + mobile, Java Spring Boot REST API, MySQL, JWT authentication, real-time updates via WebSocket/SSE.
+- **Frontend:** React + Vite Progressive Web App (installable on phones, works as web + mobile)
+- **Backend:** Java 17, Spring Boot 3, Spring Security + JWT, Spring Data JPA
+- **Database:** MySQL 8 (H2 in-memory for the zero-setup dev profile)
+
+## Project structure
+
+```text
+frontend/    React PWA (login, live availability, booking, EV charging, admin)
+backend/     Spring Boot REST API (auth, parking, chargers, bookings, payments, notifications, admin)
+database/    MySQL schema + seed data (schema.sql)
+docs/        Project plan and 14-day schedule
+```
+
+## Run it
+
+### Frontend (works standalone with demo data)
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # production build into frontend/dist
+```
+
+The UI tries the backend at `http://localhost:8080` first and automatically
+falls back to rich built-in demo data, so it demos perfectly on its own.
+
+### Backend
+
+Requires JDK 17+ and Maven.
+
+```bash
+cd backend
+
+# Option 1: zero-setup dev mode (in-memory H2 database, seeded demo data)
+mvn spring-boot:run -Dspring-boot.run.profiles=dev
+
+# Option 2: MySQL (create the schema first, or let Hibernate create tables)
+#   mysql -u root -p < ../database/schema.sql
+DB_URL=jdbc:mysql://localhost:3306/campus_parking DB_USERNAME=root DB_PASSWORD=yourpassword \
+  mvn spring-boot:run
+```
+
+The API runs on `http://localhost:8080`. Demo data (users, zones, slots,
+chargers) is seeded automatically on first start.
+
+### Demo login IDs (password: `demo123`)
+
+| Role    | Campus ID      |
+| ------- | -------------- |
+| Student | `STU-2026-001` |
+| Staff   | `STF-2026-001` |
+| Admin   | `ADM-001`      |
+
+The role is detected from the ID prefix. Login as admin to see the
+occupancy / revenue / peak-hours dashboard.
+
+## API overview
+
+| Method | Endpoint                      | Purpose                                  |
+| ------ | ----------------------------- | ---------------------------------------- |
+| POST   | `/api/auth/register`          | Register with a specific campus ID       |
+| POST   | `/api/auth/login`             | Login, returns JWT                       |
+| GET    | `/api/auth/me`                | Current user                             |
+| GET    | `/api/parking/zones`          | Zones with live slot grid                |
+| GET    | `/api/chargers`               | EV chargers and status                   |
+| POST   | `/api/bookings`               | Book parking / EV / Park+Charge bundle   |
+| GET    | `/api/bookings/my`            | My bookings                              |
+| POST   | `/api/bookings/{id}/check-in` | QR check-in                              |
+| POST   | `/api/bookings/{id}/check-out`| Check-out (overstay fine if late)        |
+| POST   | `/api/bookings/{id}/cancel`   | Cancel and release the slot              |
+| POST   | `/api/payments`               | Pay for a booking (simulated gateway)    |
+| GET    | `/api/notifications/my`       | My notifications                         |
+| GET    | `/api/admin/summary`          | Admin analytics (admin role only)        |
 
 ## Plan
 
