@@ -11,17 +11,11 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.math.BigDecimal;
 
 @Entity
 @Table(name = "ev_chargers")
-@Getter
-@Setter
-@NoArgsConstructor
 public class EvCharger {
 
     @Id
@@ -48,4 +42,63 @@ public class EvCharger {
 
     @Column(nullable = false, precision = 8, scale = 2)
     private BigDecimal pricePerKwh;
+
+    public EvCharger() {
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public ParkingZone getZone() {
+        return zone;
+    }
+
+    public void setZone(ParkingZone zone) {
+        this.zone = zone;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public void setCode(String code) {
+        this.code = code;
+    }
+
+    public String getConnector() {
+        return connector;
+    }
+
+    public void setConnector(String connector) {
+        this.connector = connector;
+    }
+
+    public int getPowerKw() {
+        return powerKw;
+    }
+
+    public void setPowerKw(int powerKw) {
+        this.powerKw = powerKw;
+    }
+
+    public BigDecimal getPricePerKwh() {
+        return pricePerKwh;
+    }
+
+    public void setPricePerKwh(BigDecimal pricePerKwh) {
+        this.pricePerKwh = pricePerKwh;
+    }
+
+    public Enums.ChargerStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(Enums.ChargerStatus status) {
+        this.status = status;
+    }
 }

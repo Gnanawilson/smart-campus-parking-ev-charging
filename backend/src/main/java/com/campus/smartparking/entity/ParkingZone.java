@@ -8,9 +8,6 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -18,9 +15,6 @@ import java.util.List;
 
 @Entity
 @Table(name = "parking_zones")
-@Getter
-@Setter
-@NoArgsConstructor
 public class ParkingZone {
 
     @Id
@@ -47,4 +41,71 @@ public class ParkingZone {
 
     @OneToMany(mappedBy = "zone", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<ParkingSlot> slots = new ArrayList<>();
+
+    public ParkingZone() {
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public void setCode(String code) {
+        this.code = code;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public String getDistance() {
+        return distance;
+    }
+
+    public void setDistance(String distance) {
+        this.distance = distance;
+    }
+
+    public BigDecimal getHourlyRate() {
+        return hourlyRate;
+    }
+
+    public void setHourlyRate(BigDecimal hourlyRate) {
+        this.hourlyRate = hourlyRate;
+    }
+
+    public BigDecimal getPeakRate() {
+        return peakRate;
+    }
+
+    public void setPeakRate(BigDecimal peakRate) {
+        this.peakRate = peakRate;
+    }
+
+    public List<ParkingSlot> getSlots() {
+        return slots;
+    }
+
+    public void setSlots(List<ParkingSlot> slots) {
+        this.slots = slots;
+    }
 }

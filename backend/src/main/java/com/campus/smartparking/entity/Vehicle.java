@@ -11,15 +11,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 @Entity
 @Table(name = "vehicles")
-@Getter
-@Setter
-@NoArgsConstructor
 public class Vehicle {
 
     @Id
@@ -43,4 +37,55 @@ public class Vehicle {
 
     @Column(length = 60)
     private String model;
+
+    public Vehicle() {
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public AppUser getUser() {
+        return user;
+    }
+
+    public void setUser(AppUser user) {
+        this.user = user;
+    }
+
+    public String getRegistrationNumber() {
+        return registrationNumber;
+    }
+
+    public void setRegistrationNumber(String registrationNumber) {
+        this.registrationNumber = registrationNumber;
+    }
+
+    public String getModel() {
+        return model;
+    }
+
+    public void setModel(String model) {
+        this.model = model;
+    }
+
+    public Enums.FuelType getFuelType() {
+        return fuelType;
+    }
+
+    public void setFuelType(Enums.FuelType fuelType) {
+        this.fuelType = fuelType;
+    }
+
+    public Enums.VehicleCategory getCategory() {
+        return category;
+    }
+
+    public void setCategory(Enums.VehicleCategory category) {
+        this.category = category;
+    }
 }

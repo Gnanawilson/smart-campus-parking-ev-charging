@@ -12,18 +12,12 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "charging_sessions")
-@Getter
-@Setter
-@NoArgsConstructor
 public class ChargingSession {
 
     @Id
@@ -56,4 +50,87 @@ public class ChargingSession {
     private BigDecimal cost = BigDecimal.ZERO;
 
     private int greenPointsEarned;
+
+    public ChargingSession() {
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public Booking getBooking() {
+        return booking;
+    }
+
+    public void setBooking(Booking booking) {
+        this.booking = booking;
+    }
+
+    public EvCharger getCharger() {
+        return charger;
+    }
+
+    public void setCharger(EvCharger charger) {
+        this.charger = charger;
+    }
+
+    public AppUser getUser() {
+        return user;
+    }
+
+    public void setUser(AppUser user) {
+        this.user = user;
+    }
+
+    public LocalDateTime getStartedAt() {
+        return startedAt;
+    }
+
+    public void setStartedAt(LocalDateTime startedAt) {
+        this.startedAt = startedAt;
+    }
+
+    public LocalDateTime getEndedAt() {
+        return endedAt;
+    }
+
+    public void setEndedAt(LocalDateTime endedAt) {
+        this.endedAt = endedAt;
+    }
+
+    public BigDecimal getEnergyKwh() {
+        return energyKwh;
+    }
+
+    public void setEnergyKwh(BigDecimal energyKwh) {
+        this.energyKwh = energyKwh;
+    }
+
+    public BigDecimal getCost() {
+        return cost;
+    }
+
+    public void setCost(BigDecimal cost) {
+        this.cost = cost;
+    }
+
+    public int getGreenPointsEarned() {
+        return greenPointsEarned;
+    }
+
+    public void setGreenPointsEarned(int greenPointsEarned) {
+        this.greenPointsEarned = greenPointsEarned;
+    }
+
+    public Enums.ChargingStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(Enums.ChargingStatus status) {
+        this.status = status;
+    }
 }

@@ -11,15 +11,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 @Entity
 @Table(name = "parking_slots")
-@Getter
-@Setter
-@NoArgsConstructor
 public class ParkingSlot {
 
     @Id
@@ -45,4 +39,55 @@ public class ParkingSlot {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Enums.VehicleCategory vehicleCategory = Enums.VehicleCategory.FOUR_WHEELER;
+
+    public ParkingSlot() {
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public ParkingZone getZone() {
+        return zone;
+    }
+
+    public void setZone(ParkingZone zone) {
+        this.zone = zone;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public void setCode(String code) {
+        this.code = code;
+    }
+
+    public Enums.SlotStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(Enums.SlotStatus status) {
+        this.status = status;
+    }
+
+    public Enums.SlotType getType() {
+        return type;
+    }
+
+    public void setType(Enums.SlotType type) {
+        this.type = type;
+    }
+
+    public Enums.VehicleCategory getVehicleCategory() {
+        return vehicleCategory;
+    }
+
+    public void setVehicleCategory(Enums.VehicleCategory vehicleCategory) {
+        this.vehicleCategory = vehicleCategory;
+    }
 }
