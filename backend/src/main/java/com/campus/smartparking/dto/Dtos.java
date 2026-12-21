@@ -39,10 +39,14 @@ public final class Dtos {
     }
 
     public record UserResponse(Long id, String campusId, String fullName, String email,
-                               Enums.Role role, String department, int greenPoints) {
+                               Enums.Role role, String department, int greenPoints, String vehicle) {
         public static UserResponse from(AppUser user) {
+            return from(user, null);
+        }
+
+        public static UserResponse from(AppUser user, String vehicle) {
             return new UserResponse(user.getId(), user.getCampusId(), user.getFullName(),
-                    user.getEmail(), user.getRole(), user.getDepartment(), user.getGreenPoints());
+                    user.getEmail(), user.getRole(), user.getDepartment(), user.getGreenPoints(), vehicle);
         }
     }
 

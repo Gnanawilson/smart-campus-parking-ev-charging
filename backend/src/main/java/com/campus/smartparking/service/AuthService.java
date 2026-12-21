@@ -69,7 +69,16 @@ public class AuthService {
         notificationService.notify(user, "Welcome to CampusPark EV",
                 "Your " + role + " account " + campusId + " is ready. Book a slot or charger to get started.",
                 "SYSTEM");
-        return new Dtos.AuthResponse(jwtUtil.generateToken(user), Dtos.UserResponse.from(user));
+        return new Dtos.AuthResponse(jwtUtil.generateToken(user), userResponse(user));
+    }
+
+    /** User profile including the primary vehicle label, e.g. "TN-38-EV-2026 · Tata Nexon EV". */
+    public Dtos.UserResponse userResponse(AppUser user) {
+        String vehicle = vehicles.findByUserOrderByIdAsc(user).stream().findFirst()
+                .map(v -> v.getRegistrationNumber()
+                        + (v.getModel() != null && !v.getModel().isBlank() ? " · " + v.getModel() : ""))
+                .orElse(null);
+        return Dtos.UserResponse.from(user, vehicle);
     }
 
     @Transactional(readOnly = true)
@@ -79,6 +88,6 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             throw ApiException.unauthorized("Invalid campus ID or password");
         }
-        return new Dtos.AuthResponse(jwtUtil.generateToken(user), Dtos.UserResponse.from(user));
+        return new Dtos.AuthResponse(jwtUtil.generateToken(user), userResponse(user));
     }
 }

@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /** REST controllers for the first slice. Paths match the React API client. */
 public final class Controllers {
@@ -52,7 +53,17 @@ public final class Controllers {
 
         @GetMapping("/me")
         public Dtos.UserResponse me() {
-            return Dtos.UserResponse.from(currentUser.currentUser());
+            return authService.userResponse(currentUser.currentUser());
+        }
+    }
+
+    /** Public liveness probe so the UI can honestly show Live vs Demo mode. */
+    @RestController
+    @RequestMapping("/api/health")
+    public static class HealthController {
+        @GetMapping
+        public Map<String, String> health() {
+            return Map.of("status", "UP", "app", "CampusPark EV backend");
         }
     }
 
@@ -117,19 +128,19 @@ public final class Controllers {
 
         @PostMapping("/{id}/check-in")
         @Transactional
-        public Dtos.BookingResponse checkIn(@PathVariable Long id) {
+        public Dtos.BookingResponse checkIn(@PathVariable("id") Long id) {
             return Dtos.BookingResponse.from(bookingService.checkIn(currentUser.currentUser(), id));
         }
 
         @PostMapping("/{id}/check-out")
         @Transactional
-        public Dtos.BookingResponse checkOut(@PathVariable Long id) {
+        public Dtos.BookingResponse checkOut(@PathVariable("id") Long id) {
             return Dtos.BookingResponse.from(bookingService.checkOut(currentUser.currentUser(), id));
         }
 
         @PostMapping("/{id}/cancel")
         @Transactional
-        public Dtos.BookingResponse cancel(@PathVariable Long id) {
+        public Dtos.BookingResponse cancel(@PathVariable("id") Long id) {
             return Dtos.BookingResponse.from(bookingService.cancel(currentUser.currentUser(), id));
         }
     }

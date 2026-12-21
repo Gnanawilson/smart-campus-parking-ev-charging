@@ -1,11 +1,37 @@
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8080';
+// API client for the Spring Boot backend.
+//
+// In development the Vite dev server proxies /api to http://localhost:8080
+// (see vite.config.js), so the browser talks to the same origin it loaded
+// the page from. That avoids CORS problems and works whether Wilson opens
+// localhost:5173 or 127.0.0.1:5173. Set VITE_API_BASE to call a backend on
+// another host directly.
+//
+// Error model (important for honest Live/Demo behaviour):
+// - ApiError with status 0  -> backend unreachable (network error / timeout).
+//   Only this case may fall back to demo data.
+// - ApiError with status >0 -> backend answered (401 wrong password,
+//   409 slot already booked, 500 server error...). The UI must show the
+//   server's message instead of silently pretending demo data is real.
+const API_BASE = import.meta.env.VITE_API_BASE || '';
 
-async function request(path, options = {}, timeoutMs = 1400) {
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+  get unreachable() {
+    return this.status === 0;
+  }
+}
+
+async function request(path, options = {}, timeoutMs = 8000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
   try {
     const token = localStorage.getItem('campuspark-token');
-    const response = await fetch(`${API_BASE}${path}`, {
+    response = await fetch(`${API_BASE}${path}`, {
       ...options,
       signal: controller.signal,
       headers: {
@@ -14,52 +40,57 @@ async function request(path, options = {}, timeoutMs = 1400) {
         ...(options.headers || {})
       }
     });
-    if (!response.ok) throw new Error(`API ${response.status}`);
-    return response.status === 204 ? null : await response.json();
+  } catch {
+    throw new ApiError(0, 'Backend unreachable');
   } finally {
     clearTimeout(timer);
   }
+  if (response.status === 204) return null;
+  let body = null;
+  try { body = await response.json(); } catch { /* non-JSON body */ }
+  if (!response.ok) {
+    throw new ApiError(response.status, body?.message || `Server error (${response.status})`);
+  }
+  return body;
 }
 
-/**
- * Small API client. Every call tries the Spring Boot backend first and
- * resolves to `null` when it is unreachable, so the UI can fall back to
- * the built-in demo data and still demo perfectly standalone.
- */
 export const api = {
-  async login(campusId, password) {
+  /** True when the Spring Boot backend answers, false when it is down. */
+  async health() {
     try {
-      const result = await request('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ campusId, password })
-      });
-      if (result?.token) localStorage.setItem('campuspark-token', result.token);
-      return result;
+      const result = await request('/api/health', {}, 3000);
+      return result?.status === 'UP';
     } catch {
-      return null;
+      return false;
     }
   },
-  async zones() {
-    try { return await request('/api/parking/zones'); } catch { return null; }
+  async login(campusId, password) {
+    const result = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ campusId, password })
+    }, 10000);
+    if (result?.token) localStorage.setItem('campuspark-token', result.token);
+    return result;
   },
-  async chargers() {
-    try { return await request('/api/chargers'); } catch { return null; }
+  me() { return request('/api/auth/me'); },
+  zones() { return request('/api/parking/zones'); },
+  chargers() { return request('/api/chargers'); },
+  createBooking(payload) {
+    return request('/api/bookings', { method: 'POST', body: JSON.stringify(payload) }, 10000);
   },
-  async createBooking(payload) {
-    try {
-      return await request('/api/bookings', { method: 'POST', body: JSON.stringify(payload) }, 3000);
-    } catch { return null; }
+  myBookings() { return request('/api/bookings/my'); },
+  bookingAction(serverId, action) {
+    return request(`/api/bookings/${serverId}/${action}`, { method: 'POST' }, 10000);
   },
-  async myBookings() {
-    try { return await request('/api/bookings/my'); } catch { return null; }
+  notifications() { return request('/api/notifications/my'); },
+  markAllNotificationsRead() {
+    return request('/api/notifications/read-all', { method: 'POST' });
   },
-  async notifications() {
-    try { return await request('/api/notifications/my'); } catch { return null; }
-  },
-  async adminSummary() {
-    try { return await request('/api/admin/summary'); } catch { return null; }
-  },
+  adminSummary() { return request('/api/admin/summary'); },
   logout() {
     localStorage.removeItem('campuspark-token');
+  },
+  hasToken() {
+    return Boolean(localStorage.getItem('campuspark-token'));
   }
 };

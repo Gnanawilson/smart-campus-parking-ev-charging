@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { api } from './api.js';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, ApiError } from './api.js';
 import {
   adminStats, demoChargers, demoUsers, demoZones,
   initialBookings, initialNotifications, leaderboard
 } from './demoData.js';
 
-const money = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
+const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const today = () => new Date().toISOString().slice(0, 10);
 
 function roleFromId(id) {
@@ -21,7 +21,72 @@ function zoneStats(zone) {
   const available = zone.slots.filter((s) => s.status === 'AVAILABLE').length;
   const occupied = zone.slots.filter((s) => s.status === 'OCCUPIED').length;
   const booked = zone.slots.filter((s) => s.status === 'BOOKED').length;
-  return { total, available, occupied, booked, occupancy: Math.round(((occupied + booked) / total) * 100) };
+  return { total, available, occupied, booked, occupancy: total ? Math.round(((occupied + booked) / total) * 100) : 0 };
+}
+
+// ---- Mapping backend DTOs into the shapes the UI renders ----
+function mapZone(z) {
+  return {
+    ...z,
+    hourlyRate: Number(z.hourlyRate),
+    peakRate: Number(z.peakRate),
+    slots: (z.slots || []).map((s) => ({ ...s, id: s.code }))
+  };
+}
+
+function mapCharger(c) {
+  return { ...c, pricePerKwh: Number(c.pricePerKwh) };
+}
+
+function formatDateTime(value) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value || '');
+  return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function mapBooking(b) {
+  const parts = [];
+  if (b.zoneName) parts.push(b.zoneName);
+  if (b.slotCode) parts.push(`Slot ${b.slotCode}`);
+  if (b.chargerCode) parts.push(b.chargerCode);
+  return {
+    serverId: b.id,
+    id: b.bookingCode,
+    type: b.type,
+    title: parts.join(' · ') || b.bookingCode,
+    date: formatDateTime(b.startTime),
+    time: `to ${formatDateTime(b.endTime)}`,
+    status: b.status,
+    amount: Number(b.amount),
+    qr: b.qrCode,
+    detail: Number(b.fineAmount) > 0
+      ? `Overstay fine ${money(b.fineAmount)} added`
+      : b.type === 'BUNDLE' ? 'Park + Charge bundle · confirmed by backend' : 'Confirmed by backend'
+  };
+}
+
+function relativeTime(value) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const mins = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+function mapNotification(n) {
+  const tone = n.type === 'PAYMENT' ? 'amber' : n.type === 'BOOKING' ? 'blue' : 'green';
+  return { id: n.id, title: n.title, message: n.message, time: relativeTime(n.createdAt), read: n.read, tone };
+}
+
+function mapUser(u) {
+  return {
+    campusId: u.campusId, name: u.fullName, role: u.role,
+    department: u.department || '', vehicle: u.vehicle || '—',
+    greenPoints: u.greenPoints ?? 0, wallet: 500
+  };
 }
 
 function QrPass({ value }) {
@@ -43,11 +108,15 @@ function QrPass({ value }) {
 
 export default function App() {
   const [user, setUser] = useState(null);
+  // mode: 'live' = real backend data, 'demo' = built-in demo data (backend unreachable)
+  const [mode, setMode] = useState(null);
+  const [connected, setConnected] = useState(false);
   const [view, setView] = useState('home');
   const [zones, setZones] = useState(demoZones);
   const [chargers, setChargers] = useState(demoChargers);
   const [bookings, setBookings] = useState(initialBookings);
   const [notifications, setNotifications] = useState(initialNotifications);
+  const [adminSummary, setAdminSummary] = useState(null);
   const [zoneId, setZoneId] = useState(1);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [selectedCharger, setSelectedCharger] = useState(null);
@@ -57,9 +126,12 @@ export default function App() {
   const [duration, setDuration] = useState(4);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [toast, setToast] = useState('');
-  const [backendLive, setBackendLive] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [updatedAt, setUpdatedAt] = useState(new Date());
+  const userRef = useRef(null);
+  userRef.current = user;
 
+  const backendLive = mode === 'live' && connected;
   const zone = zones.find((z) => z.id === zoneId) || zones[0];
   const totals = useMemo(() => zones.reduce((acc, z) => {
     const s = zoneStats(z);
@@ -71,14 +143,73 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return undefined;
-    const t = setTimeout(() => setToast(''), 4200);
+    const t = setTimeout(() => setToast(''), 5000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Simulated live feed when the backend is not connected: a vehicle
-  // arrives or leaves every ~25 seconds so availability visibly moves.
+  /** Pull every live dataset from the backend and replace demo data with it. */
+  const refreshLive = useCallback(async (role) => {
+    const jobs = [
+      ['zones', api.zones()],
+      ['chargers', api.chargers()],
+      ['bookings', api.myBookings()],
+      ['notifications', api.notifications()],
+      ['me', api.me()]
+    ];
+    if (role === 'ADMIN') jobs.push(['admin', api.adminSummary()]);
+    const results = await Promise.allSettled(jobs.map(([, p]) => p));
+    let anyUnreachable = false;
+    results.forEach((result, i) => {
+      const key = jobs[i][0];
+      if (result.status === 'rejected') {
+        if (result.reason instanceof ApiError && result.reason.unreachable) anyUnreachable = true;
+        return;
+      }
+      const value = result.value;
+      if (key === 'zones' && Array.isArray(value) && value.length) {
+        const mapped = value.map(mapZone);
+        setZones(mapped);
+        setZoneId((prev) => (mapped.some((z) => z.id === prev) ? prev : mapped[0].id));
+      }
+      if (key === 'chargers' && Array.isArray(value)) setChargers(value.map(mapCharger));
+      if (key === 'bookings' && Array.isArray(value)) setBookings(value.map(mapBooking));
+      if (key === 'notifications' && Array.isArray(value)) setNotifications(value.map(mapNotification));
+      if (key === 'me' && value) setUser((prev) => (prev ? { ...prev, ...mapUser(value) } : prev));
+      if (key === 'admin' && value) setAdminSummary(value);
+    });
+    setConnected(!anyUnreachable);
+    if (!anyUnreachable) setUpdatedAt(new Date());
+    return !anyUnreachable;
+  }, []);
+
+  // Restore a live session if a JWT from an earlier login is still valid.
   useEffect(() => {
-    if (!user || backendLive) return undefined;
+    if (!api.hasToken()) return;
+    (async () => {
+      try {
+        const me = await api.me();
+        setMode('live');
+        setConnected(true);
+        setUser(mapUser(me));
+        setView(me.role === 'ADMIN' ? 'admin' : 'home');
+        await refreshLive(me.role);
+      } catch (error) {
+        if (error instanceof ApiError && !error.unreachable) api.logout();
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Live mode: poll the backend every 30 seconds so availability stays fresh.
+  useEffect(() => {
+    if (mode !== 'live' || !user) return undefined;
+    const timer = setInterval(() => { refreshLive(userRef.current?.role); }, 30000);
+    return () => clearInterval(timer);
+  }, [mode, user, refreshLive]);
+
+  // Demo mode only: simulate a vehicle arriving/leaving every ~25 seconds.
+  useEffect(() => {
+    if (!user || mode !== 'demo') return undefined;
     const timer = setInterval(() => {
       setZones((prev) => {
         const next = prev.map((z) => ({ ...z, slots: z.slots.map((s) => ({ ...s })) }));
@@ -91,7 +222,7 @@ export default function App() {
       setUpdatedAt(new Date());
     }, 25000);
     return () => clearInterval(timer);
-  }, [user, backendLive]);
+  }, [user, mode]);
 
   async function handleLogin(campusId, password) {
     const id = campusId.trim().toUpperCase();
@@ -100,32 +231,56 @@ export default function App() {
       setToast('Use a valid campus ID: STU-…, STF-… or ADM-…');
       return;
     }
-    const result = await api.login(id, password);
-    if (result?.user) {
-      setBackendLive(true);
-      setUser({
-        campusId: result.user.campusId, name: result.user.fullName, role: result.user.role,
-        department: result.user.department || '', vehicle: result.user.vehicle || '—',
-        greenPoints: result.user.greenPoints ?? 0, wallet: 500
-      });
-      const [remoteZones, remoteChargers] = await Promise.all([api.zones(), api.chargers()]);
-      if (Array.isArray(remoteZones) && remoteZones.length) {
-        setZones(remoteZones.map((z, i) => ({
-          ...demoZones[i % demoZones.length], ...z,
-          slots: (z.slots || []).map((s) => ({ ...s, id: s.code }))
-        })));
+    setBusy(true);
+    try {
+      const result = await api.login(id, password);
+      // Backend answered: this is a real login with real data.
+      setMode('live');
+      setConnected(true);
+      setUser(mapUser(result.user));
+      setBookings([]);
+      setNotifications([]);
+      setView(result.user.role === 'ADMIN' ? 'admin' : 'home');
+      setToast(`Welcome back, ${result.user.fullName} — live backend connected`);
+      await refreshLive(result.user.role);
+    } catch (error) {
+      if (error instanceof ApiError && error.unreachable) {
+        // Backend is down: demo mode, clearly labelled as such.
+        setMode('demo');
+        setConnected(false);
+        setZones(demoZones);
+        setChargers(demoChargers);
+        setBookings(initialBookings);
+        setNotifications(initialNotifications);
+        setAdminSummary(null);
+        setUser(demoUsers[id] || {
+          campusId: id, name: role === 'ADMIN' ? 'Campus Admin' : 'Campus User', role,
+          department: role === 'STAFF' ? 'Faculty' : 'Student', vehicle: 'TN-38-EV-2026 · EV car',
+          greenPoints: 120, wallet: 500
+        });
+        setView(role === 'ADMIN' ? 'admin' : 'home');
+        setToast('Backend not reachable — demo mode. Start the backend on :8080 for live data.');
+      } else {
+        // Backend answered with an error (e.g. wrong password): show it,
+        // never mask it by silently logging into demo data.
+        setToast(error.message || 'Login failed');
       }
-      if (Array.isArray(remoteChargers) && remoteChargers.length) setChargers(remoteChargers);
-    } else {
-      setBackendLive(false);
-      setUser(demoUsers[id] || {
-        campusId: id, name: role === 'ADMIN' ? 'Campus Admin' : 'Campus User', role,
-        department: role === 'STAFF' ? 'Faculty' : 'Student', vehicle: 'TN-38-EV-2026 · EV car',
-        greenPoints: 120, wallet: 500
-      });
+    } finally {
+      setBusy(false);
     }
-    setView(role === 'ADMIN' ? 'admin' : 'home');
-    setToast(`Welcome back, ${id}`);
+  }
+
+  function handleLogout() {
+    api.logout();
+    setUser(null);
+    setMode(null);
+    setConnected(false);
+    setZones(demoZones);
+    setChargers(demoChargers);
+    setBookings(initialBookings);
+    setNotifications(initialNotifications);
+    setAdminSummary(null);
+    setView('home');
   }
 
   function notify(title, message, tone = 'green') {
@@ -133,11 +288,36 @@ export default function App() {
   }
 
   async function confirmParking() {
-    if (!selectedSlot) return;
+    if (!selectedSlot || busy) return;
     const rate = isPeak ? zone.peakRate : zone.hourlyRate;
     const bundleCharger = bundle ? chargers.find((c) => c.zone === zone.name && c.status === 'AVAILABLE') : null;
-    const chargeKwh = bundleCharger ? Math.min(28, bundleCharger.powerKw * duration * 0.45) : 0;
+    // Same estimate formula as the backend: power x hours x 0.8, capped at 40 kWh.
+    const chargeKwh = bundleCharger ? Math.min(40, bundleCharger.powerKw * duration * 0.8) : 0;
     const amount = Math.round(rate * duration + (bundleCharger ? chargeKwh * bundleCharger.pricePerKwh : 0));
+
+    if (mode === 'live') {
+      setBusy(true);
+      try {
+        const created = await api.createBooking({
+          type: bundleCharger ? 'BUNDLE' : 'PARKING',
+          slotCode: selectedSlot.code,
+          chargerCode: bundleCharger?.code || null,
+          startTime: `${date}T${startTime}:00`,
+          durationHours: duration
+        });
+        setSelectedSlot(null);
+        setView('bookings');
+        setToast(`Booked ${selectedSlot.code} · ${money(created.amount)} · ${created.bookingCode}`);
+        await refreshLive(user.role);
+      } catch (error) {
+        setToast(error.unreachable ? 'Backend unreachable — booking not saved. Check the backend and retry.' : error.message);
+        await refreshLive(user.role);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     const id = `BKG-${1043 + bookings.length}`;
     const booking = {
       id, type: bundleCharger ? 'BUNDLE' : 'PARKING',
@@ -148,11 +328,6 @@ export default function App() {
         ? `Park + Charge bundle · est. ${chargeKwh.toFixed(1)} kWh by departure${isSolar ? ' · solar hours, +60 Green Points' : ''}`
         : `${money(rate)}/hr${isPeak ? ' peak rate' : ''} · free cancellation up to 30 min before`
     };
-    await api.createBooking({
-      type: booking.type, slotCode: selectedSlot.code,
-      chargerCode: bundleCharger?.code || null,
-      startTime: `${date}T${startTime}:00`, durationHours: duration
-    });
     setZones((prev) => prev.map((z) => z.id !== zone.id ? z : {
       ...z, slots: z.slots.map((s) => s.code === selectedSlot.code ? { ...s, status: 'BOOKED' } : s)
     }));
@@ -163,14 +338,35 @@ export default function App() {
     notify('Booking confirmed', `${booking.title} is reserved for ${booking.time}. Show the QR pass at the gate.`);
     setSelectedSlot(null);
     setView('bookings');
-    setToast(`Booked ${selectedSlot.code} · ${money(amount)}`);
+    setToast(`Booked ${selectedSlot.code} · ${money(amount)} (demo)`);
   }
 
   async function confirmCharging() {
-    if (!selectedCharger) return;
+    if (!selectedCharger || busy) return;
     const kwh = Math.min(40, selectedCharger.powerKw * duration * 0.8);
     const amount = Math.round(kwh * selectedCharger.pricePerKwh);
     const points = isSolar ? 60 : 25;
+
+    if (mode === 'live') {
+      setBusy(true);
+      try {
+        const created = await api.createBooking({
+          type: 'EV', chargerCode: selectedCharger.code,
+          startTime: `${date}T${startTime}:00`, durationHours: duration
+        });
+        setSelectedCharger(null);
+        setView('bookings');
+        setToast(`Charger ${selectedCharger.code} booked · ${money(created.amount)} · ${created.bookingCode}`);
+        await refreshLive(user.role);
+      } catch (error) {
+        setToast(error.unreachable ? 'Backend unreachable — booking not saved. Check the backend and retry.' : error.message);
+        await refreshLive(user.role);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     const id = `BKG-${1043 + bookings.length}`;
     const booking = {
       id, type: 'EV', title: `${selectedCharger.code} · ${selectedCharger.connector} charger`,
@@ -178,26 +374,43 @@ export default function App() {
       status: 'CONFIRMED', amount, qr: `CP-${id}-${selectedCharger.code}`,
       detail: `Est. ${kwh.toFixed(1)} kWh · +${points} Green Points${isSolar ? ' (solar hours)' : ''}`
     };
-    await api.createBooking({
-      type: 'EV', chargerCode: selectedCharger.code,
-      startTime: `${date}T${startTime}:00`, durationHours: duration
-    });
     setChargers((prev) => prev.map((c) => c.id === selectedCharger.id ? { ...c, status: 'BOOKED' } : c));
     setBookings((prev) => [booking, ...prev]);
     setUser((prev) => ({ ...prev, greenPoints: prev.greenPoints + points }));
     notify('Charger booked', `${selectedCharger.code} at ${selectedCharger.zone} is reserved. You will earn ${points} Green Points.`);
     setSelectedCharger(null);
     setView('bookings');
-    setToast(`Charger ${selectedCharger.code} booked · ${money(amount)}`);
+    setToast(`Charger ${selectedCharger.code} booked · ${money(amount)} (demo)`);
   }
 
-  function updateBooking(id, status, message) {
-    setBookings((prev) => prev.map((b) => b.id === id ? { ...b, status } : b));
+  async function updateBooking(booking, action, status, message) {
+    if (mode === 'live' && booking.serverId) {
+      setBusy(true);
+      try {
+        const updated = await api.bookingAction(booking.serverId, action);
+        setBookings((prev) => prev.map((b) => (b.serverId === booking.serverId ? mapBooking(updated) : b)));
+        setToast(message);
+        await refreshLive(user.role);
+      } catch (error) {
+        setToast(error.unreachable ? 'Backend unreachable — change not saved.' : error.message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    setBookings((prev) => prev.map((b) => b.id === booking.id ? { ...b, status } : b));
     if (message) notify('Booking update', message, 'blue');
     setToast(message || `Booking ${status.toLowerCase()}`);
   }
 
-  if (!user) return <Login onLogin={handleLogin} toast={toast} />;
+  async function markAllRead() {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (mode === 'live') {
+      try { await api.markAllNotificationsRead(); } catch { /* keep local state; next poll resyncs */ }
+    }
+  }
+
+  if (!user) return <Login onLogin={handleLogin} toast={toast} busy={busy} />;
 
   const tabs = [
     ['home', 'Home'], ['parking', 'Parking'], ['ev', 'EV Charge'],
@@ -211,9 +424,15 @@ export default function App() {
         <div className="brand"><span className="brand-mark">P</span><div><strong>CampusPark EV</strong><small>Smart parking · EV charging</small></div></div>
         <div className="user-chip">
           <div><strong>{user.name}</strong><small>{user.campusId} · {user.role}</small></div>
-          <button className="ghost" onClick={() => { api.logout(); setUser(null); }}>Logout</button>
+          <button className="ghost" onClick={handleLogout}>Logout</button>
         </div>
       </header>
+
+      <div className={`mode-banner ${backendLive ? 'live' : mode === 'live' ? 'offline' : 'demo'}`} role="status">
+        {backendLive && <>🟢 <strong>LIVE mode</strong> — real data from the Spring Boot backend · updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</>}
+        {mode === 'live' && !connected && <>🔴 <strong>Backend connection lost</strong> — showing the last live data. Check the backend on :8080; the app reconnects automatically.</>}
+        {mode === 'demo' && <>🟡 <strong>DEMO mode</strong> — backend not connected, showing sample data. Start the backend on :8080 and login again for live data.</>}
+      </div>
 
       <nav className="tabs" aria-label="Main">
         {tabs.map(([key, label]) => (
@@ -223,14 +442,14 @@ export default function App() {
 
       <main>
         {view === 'home' && (
-          <Home user={user} zones={zones} chargers={chargers} totals={totals} backendLive={backendLive}
+          <Home user={user} zones={zones} chargers={chargers} totals={totals} mode={mode}
             go={(v, zid) => { if (zid) setZoneId(zid); setView(v); }} />
         )}
 
         {view === 'parking' && (
           <section>
             <div className="section-head">
-              <div><h1>Live parking availability</h1><p><span className="live-dot" /> Live · updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {totals.available} of {totals.total} slots free</p></div>
+              <div><h1>Live parking availability</h1><p><span className="live-dot" /> {backendLive ? 'Live from backend' : mode === 'demo' ? 'Demo data' : 'Last live data'} · updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {totals.available} of {totals.total} slots free</p></div>
               <label className="toggle"><input type="checkbox" checked={onlyAvailable} onChange={(e) => setOnlyAvailable(e.target.checked)} /> Available only</label>
             </div>
             <div className="zone-tabs">
@@ -246,7 +465,7 @@ export default function App() {
             <div className="card">
               <div className="zone-meta">
                 <div><h2>{zone.name}</h2><p>{zone.description} · {zone.distance}</p></div>
-                <div className="rate">{money(zone.hourlyRate)}/hr<small>peak {money(zone.peakRate)}/hr · predicted {zone.predictedFull}% full in 1 hr</small></div>
+                <div className="rate">{money(zone.hourlyRate)}/hr<small>peak {money(zone.peakRate)}/hr · {zoneStats(zone).occupancy}% full now</small></div>
               </div>
               <div className="legend">
                 <span><i className="sw available" />Available</span><span><i className="sw booked" />Booked</span>
@@ -258,16 +477,16 @@ export default function App() {
                   <button key={slot.code} disabled={slot.status !== 'AVAILABLE'}
                     className={`slot ${slot.status.toLowerCase()} ${selectedSlot?.code === slot.code ? 'selected' : ''}`}
                     onClick={() => setSelectedSlot(slot)}>
-                    <strong>{slot.code}</strong><small>{slot.type === 'EV' ? 'EV bay' : slot.type === 'ACCESSIBLE' ? 'Accessible' : slot.status}</small>
+                    <strong>{slot.code}</strong><small>{slot.type === 'EV' ? 'EV bay' : slot.type === 'ACCESSIBLE' ? 'Accessible' : slot.type === 'STAFF_RESERVED' ? 'Staff' : slot.status}</small>
                   </button>
                 ))}
               </div>
-              <p className="hint">Smart pick for you: <strong>{zone.slots.find((s) => s.status === 'AVAILABLE' && s.type === 'EV')?.code || zone.slots.find((s) => s.status === 'AVAILABLE')?.code}</strong> — closest free {zone.name} bay for your EV, about {zone.distance} from your block.</p>
+              <p className="hint">Smart pick for you: <strong>{zone.slots.find((s) => s.status === 'AVAILABLE' && s.type === 'EV')?.code || zone.slots.find((s) => s.status === 'AVAILABLE')?.code || '—'}</strong> — closest free {zone.name} bay for your EV, about {zone.distance} from your block.</p>
             </div>
             {selectedSlot && (
               <BookingSheet title={`Book slot ${selectedSlot.code} · ${zone.name}`}
                 date={date} setDate={setDate} startTime={startTime} setStartTime={setStartTime}
-                duration={duration} setDuration={setDuration} isPeak={isPeak} isSolar={isSolar}
+                duration={duration} setDuration={setDuration} isPeak={isPeak} isSolar={isSolar} busy={busy}
                 extra={(
                   <label className="bundle">
                     <input type="checkbox" checked={bundle} onChange={(e) => setBundle(e.target.checked)} />
@@ -290,10 +509,10 @@ export default function App() {
                   <div className="charger-head"><strong>{charger.code}</strong><span className={`pill ${charger.status.toLowerCase()}`}>{charger.status}</span></div>
                   <p>{charger.zone} · {charger.connector} · {charger.powerKw} kW</p>
                   <p className="muted">{money(charger.pricePerKwh)}/kWh{charger.queue ? ` · ${charger.queue} in queue` : ''}</p>
-                  {charger.status === 'CHARGING' && (
+                  {charger.status === 'CHARGING' && (charger.battery != null ? (
                     <><div className="progress"><span style={{ width: `${charger.battery}%` }} /></div>
                     <small>{charger.battery}% charged · about {charger.minutesLeft} min left</small></>
-                  )}
+                  ) : <small>Charging in progress</small>)}
                   {charger.status === 'MAINTENANCE' && <small>Fault reported · technician assigned</small>}
                   <button className="primary" disabled={charger.status !== 'AVAILABLE'} onClick={() => setSelectedCharger(charger)}>
                     {charger.status === 'AVAILABLE' ? 'Book charger' : charger.status === 'MAINTENANCE' ? 'Under maintenance' : 'Join waitlist'}
@@ -304,7 +523,7 @@ export default function App() {
             {selectedCharger && (
               <BookingSheet title={`Book ${selectedCharger.code} · ${selectedCharger.zone}`}
                 date={date} setDate={setDate} startTime={startTime} setStartTime={setStartTime}
-                duration={duration} setDuration={setDuration} isPeak={isPeak} isSolar={isSolar}
+                duration={duration} setDuration={setDuration} isPeak={isPeak} isSolar={isSolar} busy={busy}
                 extra={<p className="hint">Estimated charge: <strong>{Math.min(40, selectedCharger.powerKw * duration * 0.8).toFixed(1)} kWh</strong> at {money(selectedCharger.pricePerKwh)}/kWh · +{isSolar ? 60 : 25} Green Points</p>}
                 price={Math.round(Math.min(40, selectedCharger.powerKw * duration * 0.8) * selectedCharger.pricePerKwh)}
                 onConfirm={confirmCharging} onClose={() => setSelectedCharger(null)} />
@@ -314,7 +533,8 @@ export default function App() {
 
         {view === 'bookings' && (
           <section>
-            <div className="section-head"><div><h1>My bookings</h1><p>Wallet balance {money(user.wallet)} · show the QR pass at the gate</p></div></div>
+            <div className="section-head"><div><h1>My bookings</h1><p>{mode === 'live' ? 'Saved in the backend database · show the QR pass at the gate' : `Wallet balance ${money(user.wallet)} · show the QR pass at the gate`}</p></div></div>
+            {bookings.length === 0 && <div className="card"><p>No bookings yet. Book a parking slot or an EV charger to see it here.</p></div>}
             <div className="booking-list">
               {bookings.map((booking) => (
                 <article className="card booking" key={booking.id}>
@@ -324,9 +544,9 @@ export default function App() {
                     <p>{booking.id} · {booking.date} · {booking.time} · {money(booking.amount)}</p>
                     {booking.detail && <p className="muted">{booking.detail}</p>}
                     <div className="actions">
-                      {booking.status === 'CONFIRMED' && <button className="primary small" onClick={() => updateBooking(booking.id, 'ACTIVE', `Checked in for ${booking.title}.`)}>Check in</button>}
-                      {booking.status === 'ACTIVE' && <button className="primary small" onClick={() => updateBooking(booking.id, 'COMPLETED', `Checked out of ${booking.title}. Receipt sent.`)}>Check out</button>}
-                      {['CONFIRMED', 'ACTIVE'].includes(booking.status) && <button className="ghost small" onClick={() => updateBooking(booking.id, 'CANCELLED', `${booking.title} cancelled and released to the waitlist.`)}>Cancel</button>}
+                      {booking.status === 'CONFIRMED' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-in', 'ACTIVE', `Checked in for ${booking.title}.`)}>Check in</button>}
+                      {booking.status === 'ACTIVE' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-out', 'COMPLETED', `Checked out of ${booking.title}. Receipt sent.`)}>Check out</button>}
+                      {['CONFIRMED', 'ACTIVE'].includes(booking.status) && <button className="ghost small" disabled={busy} onClick={() => updateBooking(booking, 'cancel', 'CANCELLED', `${booking.title} cancelled and released to the waitlist.`)}>Cancel</button>}
                     </div>
                   </div>
                 </article>
@@ -339,8 +559,9 @@ export default function App() {
           <section>
             <div className="section-head">
               <div><h1>Notifications</h1><p>{unread} unread</p></div>
-              <button className="ghost" onClick={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}>Mark all read</button>
+              <button className="ghost" onClick={markAllRead}>Mark all read</button>
             </div>
+            {notifications.length === 0 && <div className="card"><p>No notifications yet.</p></div>}
             <div className="booking-list">
               {notifications.map((n) => (
                 <article className={`card notice ${n.read ? '' : 'unread'}`} key={n.id}>
@@ -352,19 +573,34 @@ export default function App() {
           </section>
         )}
 
-        {view === 'admin' && user.role === 'ADMIN' && <Admin zones={zones} chargers={chargers} totals={totals} />}
+        {view === 'admin' && user.role === 'ADMIN' && (
+          <Admin zones={zones} chargers={chargers} totals={totals} summary={mode === 'live' ? adminSummary : null} />
+        )}
       </main>
 
-      <footer>CampusPark EV · Final year project · {backendLive ? 'Connected to Spring Boot backend' : 'Demo mode — start the backend on :8080 for live data'}</footer>
+      <footer>CampusPark EV · Final year project · {backendLive ? '🟢 LIVE — connected to Spring Boot backend' : mode === 'live' ? '🔴 Backend connection lost' : '🟡 DEMO mode — start the backend on :8080 for live data'}</footer>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
 }
 
-function Login({ onLogin, toast }) {
+function Login({ onLogin, toast, busy }) {
   const [campusId, setCampusId] = useState('STU-2026-001');
   const [password, setPassword] = useState('demo123');
+  const [backendUp, setBackendUp] = useState(null);
   const role = roleFromId(campusId);
+
+  useEffect(() => {
+    let cancelled = false;
+    const probe = async () => {
+      const up = await api.health();
+      if (!cancelled) setBackendUp(up);
+    };
+    probe();
+    const timer = setInterval(probe, 5000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, []);
+
   return (
     <div className="login-page">
       <section className="login-hero">
@@ -379,6 +615,11 @@ function Login({ onLogin, toast }) {
       </section>
       <form className="card login-card" onSubmit={(e) => { e.preventDefault(); onLogin(campusId, password); }}>
         <h2>Login with your campus ID</h2>
+        <p className={`mode-banner ${backendUp ? 'live' : backendUp === false ? 'demo' : ''}`} role="status">
+          {backendUp === null && 'Checking backend…'}
+          {backendUp === true && '🟢 Backend is LIVE — login uses real data'}
+          {backendUp === false && '🟡 Backend offline — login will use demo data'}
+        </p>
         <label>Campus ID
           <input value={campusId} onChange={(e) => setCampusId(e.target.value)} placeholder="STU-2026-001" autoComplete="username" />
         </label>
@@ -386,7 +627,7 @@ function Login({ onLogin, toast }) {
         <label>Password
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
         </label>
-        <button className="primary big" type="submit">Login</button>
+        <button className="primary big" type="submit" disabled={busy}>{busy ? 'Logging in…' : 'Login'}</button>
         <div className="demo-ids">
           <span>Demo accounts (password demo123):</span>
           {Object.keys(demoUsers).map((id) => (
@@ -399,29 +640,32 @@ function Login({ onLogin, toast }) {
   );
 }
 
-function Home({ user, zones, chargers, totals, backendLive, go }) {
+function Home({ user, zones, chargers, totals, mode, go }) {
   const freeChargers = chargers.filter((c) => c.status === 'AVAILABLE').length;
+  const blockA = zones[0];
+  const smartSlot = blockA?.slots.find((s) => s.status === 'AVAILABLE' && s.type === 'EV')
+    || blockA?.slots.find((s) => s.status === 'AVAILABLE');
   return (
     <section>
       <div className="hero card">
         <div>
           <h1>Good day, {user.name.split(' ')[0]}</h1>
           <p>{user.department} · {user.vehicle}</p>
-          <p><span className="live-dot" /> {totals.available} parking slots and {freeChargers} EV chargers free right now{backendLive ? ' · backend connected' : ' · demo data'}</p>
+          <p><span className="live-dot" /> {totals.available} parking slots and {freeChargers} EV chargers free right now{mode === 'live' ? ' · live backend data' : ' · demo data'}</p>
           <div className="actions">
-            <button className="primary" onClick={() => go('parking', 1)}>Book a slot</button>
+            <button className="primary" onClick={() => go('parking', blockA?.id)}>Book a slot</button>
             <button className="ghost light" onClick={() => go('ev')}>Book EV charging</button>
           </div>
         </div>
         <div className="points">
           <small>Green Points</small><strong>{user.greenPoints}</strong>
-          <span>Rank #4 on campus · 182 kg CO₂ saved this semester</span>
+          <span>{mode === 'live' ? 'Earn more with solar-hour EV charging' : 'Rank #4 on campus · 182 kg CO₂ saved this semester'}</span>
         </div>
       </div>
 
       <div className="bundle-banner card">
         <div><h2>Park + Charge bundle</h2><p>Reserve a Block A EV bay and charger together. Tell us your departure time and we schedule charging for the cheapest, greenest window.</p></div>
-        <button className="primary" onClick={() => go('parking', 1)}>Try the bundle</button>
+        <button className="primary" onClick={() => go('parking', blockA?.id)}>Try the bundle</button>
       </div>
 
       <h2 className="subhead">Zones right now</h2>
@@ -433,31 +677,44 @@ function Home({ user, zones, chargers, totals, backendLive, go }) {
               <div className="charger-head"><strong>{zone.name}</strong><span className="pill available">{s.available} free</span></div>
               <p>{zone.description}</p>
               <div className="progress"><span style={{ width: `${s.occupancy}%` }} /></div>
-              <small>{s.occupancy}% full · predicted {zone.predictedFull}% in 1 hr · {money(zone.hourlyRate)}/hr</small>
+              <small>{s.occupancy}% full · {money(zone.hourlyRate)}/hr · peak {money(zone.peakRate)}/hr</small>
             </button>
           );
         })}
       </div>
 
       <div className="two-col">
-        <div className="card">
-          <h2>Green Points leaderboard</h2>
-          {leaderboard.map((row, i) => (
-            <div className="leader-row" key={row.id}><span>#{i + 1} {row.name}</span><strong>{row.points} pts</strong></div>
-          ))}
-        </div>
+        {mode === 'demo' ? (
+          <div className="card">
+            <h2>Green Points leaderboard</h2>
+            {leaderboard.map((row, i) => (
+              <div className="leader-row" key={row.id}><span>#{i + 1} {row.name}</span><strong>{row.points} pts</strong></div>
+            ))}
+          </div>
+        ) : (
+          <div className="card">
+            <h2>Your Green Points</h2>
+            <p>You have <strong>{user.greenPoints} Green Points</strong> in the live backend.</p>
+            <p className="muted">EV charging earns 25 points, and 60 points during solar hours (11 AM–3 PM).</p>
+            <button className="primary" onClick={() => go('ev')}>Earn points</button>
+          </div>
+        )}
         <div className="card">
           <h2>Smart recommendation</h2>
-          <p>For your 9 AM CSE lab, <strong>Block A slot A-02</strong> is the best pick: EV bay, 120 m walk, and charging finishes before your 1 PM departure.</p>
+          {smartSlot ? (
+            <p>Best pick right now: <strong>{blockA.name} slot {smartSlot.code}</strong>{smartSlot.type === 'EV' ? ' (EV bay)' : ''}, about {blockA.distance} from your block, at {money(blockA.hourlyRate)}/hr.</p>
+          ) : (
+            <p>{blockA?.name} is full right now. Try another zone from the list above.</p>
+          )}
           <p className="muted">Library is cheaper after 11 AM if you can walk a little further.</p>
-          <button className="primary" onClick={() => go('parking', 1)}>See Block A slots</button>
+          <button className="primary" onClick={() => go('parking', blockA?.id)}>See {blockA?.name} slots</button>
         </div>
       </div>
     </section>
   );
 }
 
-function BookingSheet({ title, date, setDate, startTime, setStartTime, duration, setDuration, isPeak, isSolar, extra, price, priceNote, onConfirm, onClose }) {
+function BookingSheet({ title, date, setDate, startTime, setStartTime, duration, setDuration, isPeak, isSolar, extra, price, priceNote, onConfirm, onClose, busy }) {
   return (
     <div className="card sheet">
       <div className="charger-head"><h2>{title}</h2><button className="ghost small" onClick={onClose}>Close</button></div>
@@ -479,23 +736,31 @@ function BookingSheet({ title, date, setDate, startTime, setStartTime, duration,
       {extra}
       <div className="sheet-foot">
         <div><small>Estimated total</small><strong>{money(price)}{priceNote ? <span> {priceNote}</span> : null}</strong></div>
-        <button className="primary big" onClick={onConfirm}>Confirm & pay</button>
+        <button className="primary big" onClick={onConfirm} disabled={busy}>{busy ? 'Booking…' : 'Confirm & pay'}</button>
       </div>
       <p className="muted">No-show protection: if you do not check in within 15 minutes, the booking is released to the waitlist automatically.</p>
     </div>
   );
 }
 
-function Admin({ zones, chargers, totals }) {
-  const occupancy = Math.round(((totals.total - totals.available) / totals.total) * 100);
+function Admin({ zones, chargers, totals, summary }) {
+  const occupancy = totals.total ? Math.round(((totals.total - totals.available) / totals.total) * 100) : 0;
+  const live = Boolean(summary);
+  const peakHours = live
+    ? (summary.peakHours || []).map((h) => ({
+        label: `${h.hour % 12 === 0 ? 12 : h.hour % 12} ${h.hour < 12 ? 'AM' : 'PM'}`,
+        value: h.bookings
+      }))
+    : adminStats.peakHours;
+  const peakMax = Math.max(1, ...peakHours.map((h) => h.value));
   return (
     <section>
-      <div className="section-head"><div><h1>Admin dashboard</h1><p>Campus occupancy, revenue and charging at a glance</p></div></div>
+      <div className="section-head"><div><h1>Admin dashboard</h1><p>{live ? 'Live numbers from the backend database' : 'Demo numbers — start the backend for live admin stats'}</p></div></div>
       <div className="stat-grid">
         <div className="card stat"><small>Occupancy now</small><strong>{occupancy}%</strong><span>{totals.available} of {totals.total} slots free</span></div>
-        <div className="card stat"><small>Revenue today</small><strong>{money(adminStats.revenueToday)}</strong><span>{adminStats.bookingsToday} bookings</span></div>
-        <div className="card stat"><small>EV sessions today</small><strong>{adminStats.chargingSessions}</strong><span>{adminStats.energyKwh} kWh delivered</span></div>
-        <div className="card stat"><small>Chargers available</small><strong>{chargers.filter((c) => c.status === 'AVAILABLE').length}/{chargers.length}</strong><span>1 under maintenance</span></div>
+        <div className="card stat"><small>Revenue today</small><strong>{money(live ? summary.revenueToday : adminStats.revenueToday)}</strong><span>{live ? summary.bookingsToday : adminStats.bookingsToday} bookings</span></div>
+        <div className="card stat"><small>{live ? 'Energy delivered' : 'EV sessions today'}</small><strong>{live ? `${Number(summary.totalEnergyKwh || 0)} kWh` : adminStats.chargingSessions}</strong><span>{live ? 'completed charging sessions' : `${adminStats.energyKwh} kWh delivered`}</span></div>
+        <div className="card stat"><small>Chargers available</small><strong>{chargers.filter((c) => c.status === 'AVAILABLE').length}/{chargers.length}</strong><span>{chargers.filter((c) => c.status === 'MAINTENANCE').length} under maintenance</span></div>
       </div>
       <div className="two-col">
         <div className="card">
@@ -512,13 +777,17 @@ function Admin({ zones, chargers, totals }) {
           })}
         </div>
         <div className="card">
-          <h2>Peak hours today</h2>
-          <div className="bars">
-            {adminStats.peakHours.map((h) => (
-              <div className="bar-wrap" key={h.label}><span className="bar" style={{ height: `${h.value}%` }} title={`${h.label}: ${h.value}%`} /><small>{h.label}</small></div>
-            ))}
-          </div>
-          <p className="muted">Peak is 9–10 AM at 92% occupancy. Dynamic pricing is active for Block A and Block B.</p>
+          <h2>{live ? 'Bookings by start hour' : 'Peak hours today'}</h2>
+          {peakHours.length === 0
+            ? <p className="muted">No bookings yet today — bars will appear as bookings are made.</p>
+            : (
+              <div className="bars">
+                {peakHours.map((h) => (
+                  <div className="bar-wrap" key={h.label}><span className="bar" style={{ height: `${Math.max(4, (h.value / peakMax) * 100)}%` }} title={`${h.label}: ${h.value}`} /><small>{h.label}</small></div>
+                ))}
+              </div>
+            )}
+          <p className="muted">Peak is 9–10 AM. Dynamic pricing is active for Block A and Block B during 9–11 AM.</p>
         </div>
       </div>
       <div className="card">

@@ -41,8 +41,18 @@ npm run dev        # http://localhost:5173
 npm run build      # production build into frontend/dist
 ```
 
-The UI tries the backend at `http://localhost:8080` first and automatically
-falls back to rich built-in demo data, so it demos perfectly on its own.
+Start the backend first (below), then the frontend. The Vite dev server
+proxies `/api` to `http://localhost:8080`, so no CORS setup is needed.
+The app always shows which data you are seeing:
+
+- 🟢 **LIVE mode** — real data from the Spring Boot backend (JWT login,
+  live slots/chargers, bookings, notifications and admin stats saved in
+  the database, refreshed every 30 seconds).
+- 🟡 **DEMO mode** — only when the backend is unreachable; rich built-in
+  sample data so the UI still demos on its own.
+
+A wrong password or a booking conflict is shown as a real error message —
+it never silently falls back to demo data.
 
 ### Backend
 
@@ -53,6 +63,8 @@ cd backend
 
 # Option 1: zero-setup dev mode (in-memory H2 database, seeded demo data)
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
+# Windows PowerShell (quote the property):
+#   mvn spring-boot:run "-Dspring-boot.run.profiles=dev" 
 
 # Option 2: MySQL (create the schema first, or let Hibernate create tables)
 #   mysql -u root -p < ../database/schema.sql
@@ -81,6 +93,7 @@ occupancy / revenue / peak-hours dashboard.
 | POST   | `/api/auth/register`          | Register with a specific campus ID       |
 | POST   | `/api/auth/login`             | Login, returns JWT                       |
 | GET    | `/api/auth/me`                | Current user                             |
+| GET    | `/api/health`                 | Public liveness probe (Live/Demo banner) |
 | GET    | `/api/parking/zones`          | Zones with live slot grid                |
 | GET    | `/api/chargers`               | EV chargers and status                   |
 | POST   | `/api/bookings`               | Book parking / EV / Park+Charge bundle   |

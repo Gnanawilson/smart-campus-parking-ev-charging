@@ -156,3 +156,10 @@ footer { text-align: center; color: var(--muted); padding: 28px 0 6px; font-size
   .tabs { top: 4px; }
   .slot-grid { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); }
 }
+
+/* Live / Demo mode banner: examiners must always know which data they see */
+.mode-banner { border-radius: 12px; padding: 10px 14px; margin: 12px 0; font-size: .92rem; background: #eef1ef; color: var(--muted); }
+.mode-banner.live { background: var(--green-100); color: var(--green-700); }
+.mode-banner.demo { background: var(--amber-bg); color: var(--amber); }
+.mode-banner.offline { background: #fde8e5; color: var(--red); }
+.pill.no_show { background: #fde8e5; color: var(--red); }
