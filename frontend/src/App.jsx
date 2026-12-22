@@ -84,7 +84,10 @@ function mapNotification(n) {
 function mapUser(u) {
   return {
     campusId: u.campusId, name: u.fullName, role: u.role,
+    email: u.email || '', phone: u.phone || '',
     department: u.department || '', vehicle: u.vehicle || '—',
+    vehicleNumber: u.vehicleNumber || '', vehicleModel: u.vehicleModel || '',
+    fuelType: u.fuelType || 'PETROL', vehicleCategory: u.vehicleCategory || 'FOUR_WHEELER',
     greenPoints: u.greenPoints ?? 0, wallet: 500
   };
 }
@@ -270,6 +273,65 @@ export default function App() {
     }
   }
 
+  async function handleRegister(payload) {
+    setBusy(true);
+    try {
+      const result = await api.register(payload);
+      // Backend created the account and returned a JWT: go straight in, live.
+      setMode('live');
+      setConnected(true);
+      setUser(mapUser(result.user));
+      setBookings([]);
+      setNotifications([]);
+      setView('profile');
+      setToast(`Account created — welcome, ${result.user.fullName}. This is your profile.`);
+      await refreshLive(result.user.role);
+    } catch (error) {
+      // Registration never falls back to demo: a duplicate campus ID, a
+      // validation error, or a down backend must be shown exactly as-is.
+      if (error instanceof ApiError && error.unreachable) {
+        setToast('Backend not reachable — account was NOT created. Start the backend on :8080, then register again.');
+      } else {
+        setToast(error.message || 'Registration failed');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveProfile(payload) {
+    if (mode !== 'live') {
+      // Demo mode has no database: update the screen only and say so.
+      setUser((prev) => ({
+        ...prev,
+        name: payload.fullName, email: payload.email, phone: payload.phone,
+        department: payload.department, vehicleNumber: payload.vehicleNumber,
+        vehicleModel: payload.vehicleModel, fuelType: payload.fuelType,
+        vehicleCategory: payload.vehicleCategory,
+        vehicle: payload.vehicleNumber
+          ? `${payload.vehicleNumber}${payload.vehicleModel ? ` · ${payload.vehicleModel}` : ''}`
+          : '—'
+      }));
+      setToast('Demo mode — profile updated on screen only, not saved. Login with the backend running to save it.');
+      return true;
+    }
+    setBusy(true);
+    try {
+      const updated = await api.updateProfile(payload);
+      setUser((prev) => ({ ...prev, ...mapUser(updated) }));
+      setConnected(true);
+      setToast('Profile saved to the backend database.');
+      return true;
+    } catch (error) {
+      setToast(error.unreachable
+        ? 'Backend unreachable — profile was NOT saved. Check the backend and retry.'
+        : error.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function handleLogout() {
     api.logout();
     setUser(null);
@@ -410,11 +472,12 @@ export default function App() {
     }
   }
 
-  if (!user) return <Login onLogin={handleLogin} toast={toast} busy={busy} />;
+  if (!user) return <Login onLogin={handleLogin} onRegister={handleRegister} toast={toast} busy={busy} />;
 
   const tabs = [
     ['home', 'Home'], ['parking', 'Parking'], ['ev', 'EV Charge'],
     ['bookings', 'My Bookings'], ['alerts', `Alerts${unread ? ` (${unread})` : ''}`],
+    ['profile', 'Profile'],
     ...(user.role === 'ADMIN' ? [['admin', 'Admin']] : [])
   ];
 
@@ -573,6 +636,10 @@ export default function App() {
           </section>
         )}
 
+        {view === 'profile' && (
+          <Profile user={user} mode={mode} busy={busy} onSave={handleSaveProfile} />
+        )}
+
         {view === 'admin' && user.role === 'ADMIN' && (
           <Admin zones={zones} chargers={chargers} totals={totals} summary={mode === 'live' ? adminSummary : null} />
         )}
@@ -584,7 +651,8 @@ export default function App() {
   );
 }
 
-function Login({ onLogin, toast, busy }) {
+function Login({ onLogin, onRegister, toast, busy }) {
+  const [authView, setAuthView] = useState('login');
   const [campusId, setCampusId] = useState('STU-2026-001');
   const [password, setPassword] = useState('demo123');
   const [backendUp, setBackendUp] = useState(null);
@@ -613,30 +681,281 @@ function Login({ onLogin, toast, busy }) {
           <li>Green Points for off-peak charging</li>
         </ul>
       </section>
-      <form className="card login-card" onSubmit={(e) => { e.preventDefault(); onLogin(campusId, password); }}>
-        <h2>Login with your campus ID</h2>
+      <div className="card login-card">
+        <div className="auth-toggle" role="tablist" aria-label="Login or register">
+          <button type="button" role="tab" aria-selected={authView === 'login'}
+            className={authView === 'login' ? 'active' : ''} onClick={() => setAuthView('login')}>Login</button>
+          <button type="button" role="tab" aria-selected={authView === 'register'}
+            className={authView === 'register' ? 'active' : ''} onClick={() => setAuthView('register')}>Register</button>
+        </div>
         <p className={`mode-banner ${backendUp ? 'live' : backendUp === false ? 'demo' : ''}`} role="status">
           {backendUp === null && 'Checking backend…'}
-          {backendUp === true && '🟢 Backend is LIVE — login uses real data'}
-          {backendUp === false && '🟡 Backend offline — login will use demo data'}
+          {backendUp === true && '🟢 Backend is LIVE — login and registration use real data'}
+          {backendUp === false && '🟡 Backend offline — login uses demo data; registration needs the backend'}
         </p>
-        <label>Campus ID
-          <input value={campusId} onChange={(e) => setCampusId(e.target.value)} placeholder="STU-2026-001" autoComplete="username" />
-        </label>
-        {role && <p className="role-note">Detected role: <strong>{role}</strong></p>}
-        <label>Password
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-        </label>
-        <button className="primary big" type="submit" disabled={busy}>{busy ? 'Logging in…' : 'Login'}</button>
-        <div className="demo-ids">
-          <span>Demo accounts (password demo123):</span>
-          {Object.keys(demoUsers).map((id) => (
-            <button type="button" key={id} onClick={() => setCampusId(id)}>{id}</button>
-          ))}
-        </div>
-      </form>
+        {authView === 'login' ? (
+          <form className="auth-form" onSubmit={(e) => { e.preventDefault(); onLogin(campusId, password); }}>
+            <h2>Login with your campus ID</h2>
+            <label>Campus ID
+              <input value={campusId} onChange={(e) => setCampusId(e.target.value)} placeholder="STU-2026-001" autoComplete="username" />
+            </label>
+            {role && <p className="role-note">Detected role: <strong>{role}</strong></p>}
+            <label>Password
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+            </label>
+            <button className="primary big" type="submit" disabled={busy}>{busy ? 'Logging in…' : 'Login'}</button>
+            <div className="demo-ids">
+              <span>Demo accounts (password demo123):</span>
+              {Object.keys(demoUsers).map((id) => (
+                <button type="button" key={id} onClick={() => setCampusId(id)}>{id}</button>
+              ))}
+            </div>
+            <p className="muted">New student or staff? <button type="button" className="link-button" onClick={() => setAuthView('register')}>Create your account</button></p>
+          </form>
+        ) : (
+          <RegisterForm backendUp={backendUp} busy={busy} onRegister={onRegister}
+            onBackToLogin={() => setAuthView('login')} />
+        )}
+      </div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
+  );
+}
+
+function RegisterForm({ backendUp, busy, onRegister, onBackToLogin }) {
+  const [form, setForm] = useState({
+    role: 'STUDENT', campusId: 'STU-2026-002', fullName: '', department: '',
+    email: '', phone: '', vehicleNumber: '', vehicleModel: '',
+    fuelType: 'EV', vehicleCategory: 'FOUR_WHEELER', password: '', confirmPassword: ''
+  });
+  const [formError, setFormError] = useState('');
+  const set = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.value }));
+
+  function changeRole(nextRole) {
+    // Keep the campus ID prefix in step with the chosen role.
+    setForm((prev) => {
+      const prefix = nextRole === 'STAFF' ? 'STF-' : 'STU-';
+      const suffix = prev.campusId.replace(/^(STU|STF|ADM)-/i, '');
+      return { ...prev, role: nextRole, campusId: prefix + (suffix || '2026-002') };
+    });
+  }
+
+  function submit(e) {
+    e.preventDefault();
+    const campusId = form.campusId.trim().toUpperCase();
+    if (roleFromId(campusId) !== form.role) {
+      setFormError(`Campus ID must start with ${form.role === 'STAFF' ? 'STF-' : 'STU-'} for a ${form.role.toLowerCase()} account.`);
+      return;
+    }
+    if (form.password.length < 6) {
+      setFormError('Password must be at least 6 characters.');
+      return;
+    }
+    if (form.password !== form.confirmPassword) {
+      setFormError('Passwords do not match. Type the same password twice.');
+      return;
+    }
+    setFormError('');
+    onRegister({
+      campusId, fullName: form.fullName.trim(), role: form.role,
+      email: form.email.trim() || null, phone: form.phone.trim() || null,
+      department: form.department.trim() || null,
+      vehicleNumber: form.vehicleNumber.trim().toUpperCase() || null,
+      vehicleModel: form.vehicleModel.trim() || null,
+      fuelType: form.fuelType, vehicleCategory: form.vehicleCategory,
+      password: form.password
+    });
+  }
+
+  return (
+    <form className="auth-form" onSubmit={submit}>
+      <h2>Create your account</h2>
+      <p className="muted">For a new student or staff member. Your campus ID is your login ID — it must be unique.</p>
+      {backendUp === false && (
+        <p className="hint amber">Backend is offline, so registration cannot save yet. Start the backend on :8080 first — the form will not create a fake demo account.</p>
+      )}
+      <div className="form-grid">
+        <label>I am a
+          <select value={form.role} onChange={(e) => changeRole(e.target.value)}>
+            <option value="STUDENT">Student</option>
+            <option value="STAFF">Staff</option>
+          </select>
+        </label>
+        <label>Campus ID
+          <input value={form.campusId} onChange={set('campusId')} placeholder="STU-2026-002" autoComplete="username" required />
+        </label>
+        <label>Full name
+          <input value={form.fullName} onChange={set('fullName')} placeholder="Your full name" autoComplete="name" required />
+        </label>
+        <label>Department
+          <input value={form.department} onChange={set('department')} placeholder="Computer Science" />
+        </label>
+        <label>Email
+          <input type="email" value={form.email} onChange={set('email')} placeholder="you@college.ac.in" autoComplete="email" />
+        </label>
+        <label>Phone
+          <input value={form.phone} onChange={set('phone')} placeholder="9876543210" autoComplete="tel" />
+        </label>
+      </div>
+      <h3 className="form-subhead">Vehicle details</h3>
+      <div className="form-grid">
+        <label>Vehicle number
+          <input value={form.vehicleNumber} onChange={set('vehicleNumber')} placeholder="TN-38-AB-1234" />
+        </label>
+        <label>Vehicle model
+          <input value={form.vehicleModel} onChange={set('vehicleModel')} placeholder="Tata Nexon EV" />
+        </label>
+        <label>Fuel type
+          <select value={form.fuelType} onChange={set('fuelType')}>
+            <option value="EV">EV (electric)</option>
+            <option value="PETROL">Petrol</option>
+            <option value="DIESEL">Diesel</option>
+            <option value="HYBRID">Hybrid</option>
+          </select>
+        </label>
+        <label>Vehicle type
+          <select value={form.vehicleCategory} onChange={set('vehicleCategory')}>
+            <option value="FOUR_WHEELER">Four-wheeler (car)</option>
+            <option value="TWO_WHEELER">Two-wheeler (bike)</option>
+          </select>
+        </label>
+      </div>
+      <div className="form-grid">
+        <label>Password
+          <input type="password" value={form.password} onChange={set('password')} placeholder="At least 6 characters" autoComplete="new-password" required />
+        </label>
+        <label>Confirm password
+          <input type="password" value={form.confirmPassword} onChange={set('confirmPassword')} placeholder="Type it again" autoComplete="new-password" required />
+        </label>
+      </div>
+      {formError && <p className="form-error" role="alert">{formError}</p>}
+      <button className="primary big" type="submit" disabled={busy}>
+        {busy ? 'Creating account…' : 'Register & enter app'}
+      </button>
+      <p className="muted">Already registered? <button type="button" className="link-button" onClick={onBackToLogin}>Login here</button></p>
+    </form>
+  );
+}
+
+function Profile({ user, mode, busy, onSave }) {
+  const [form, setForm] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  // Start (or restart) the form from the latest saved user details.
+  useEffect(() => {
+    if (!editing) {
+      setForm({
+        fullName: user.name || '', email: user.email || '', phone: user.phone || '',
+        department: user.department || '', vehicleNumber: user.vehicleNumber || '',
+        vehicleModel: user.vehicleModel || '', fuelType: user.fuelType || 'PETROL',
+        vehicleCategory: user.vehicleCategory || 'FOUR_WHEELER'
+      });
+    }
+  }, [user, editing]);
+
+  if (!form) return null;
+  const set = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.value }));
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!form.fullName.trim()) {
+      setFormError('Full name cannot be empty.');
+      return;
+    }
+    setFormError('');
+    const saved = await onSave({
+      fullName: form.fullName.trim(), email: form.email.trim() || null,
+      phone: form.phone.trim() || null, department: form.department.trim() || null,
+      vehicleNumber: form.vehicleNumber.trim().toUpperCase() || null,
+      vehicleModel: form.vehicleModel.trim() || null,
+      fuelType: form.fuelType, vehicleCategory: form.vehicleCategory
+    });
+    if (saved) setEditing(false);
+  }
+
+  return (
+    <section>
+      <div className="section-head">
+        <div>
+          <h1>My profile</h1>
+          <p>{mode === 'live'
+            ? 'Saved in the backend database · campus ID and role cannot be changed'
+            : 'Demo mode — changes stay on this screen only'}</p>
+        </div>
+        {!editing && <button className="primary" onClick={() => setEditing(true)}>Edit profile</button>}
+      </div>
+      <div className="two-col profile-grid">
+        <div className="card">
+          <div className="profile-head">
+            <span className="profile-avatar">{(user.name || '?').trim().charAt(0).toUpperCase()}</span>
+            <div>
+              <h2>{user.name}</h2>
+              <p className="muted">{user.campusId} · {user.role}</p>
+            </div>
+            <span className="pill available">{user.greenPoints} Green Points</span>
+          </div>
+          <dl className="profile-list">
+            <div><dt>Campus ID</dt><dd>{user.campusId}</dd></div>
+            <div><dt>Role</dt><dd>{user.role}</dd></div>
+            <div><dt>Department</dt><dd>{user.department || '—'}</dd></div>
+            <div><dt>Email</dt><dd>{user.email || '—'}</dd></div>
+            <div><dt>Phone</dt><dd>{user.phone || '—'}</dd></div>
+            <div><dt>Vehicle</dt><dd>{user.vehicle}</dd></div>
+            <div><dt>Fuel / type</dt><dd>{user.vehicleNumber ? `${user.fuelType} · ${user.vehicleCategory === 'TWO_WHEELER' ? 'Two-wheeler' : 'Four-wheeler'}` : '—'}</dd></div>
+          </dl>
+        </div>
+        <form className="card auth-form" onSubmit={submit}>
+          <h2>{editing ? 'Edit details' : 'Details'}</h2>
+          <div className="form-grid">
+            <label>Full name
+              <input value={form.fullName} onChange={set('fullName')} disabled={!editing} required />
+            </label>
+            <label>Department
+              <input value={form.department} onChange={set('department')} disabled={!editing} placeholder="Computer Science" />
+            </label>
+            <label>Email
+              <input type="email" value={form.email} onChange={set('email')} disabled={!editing} placeholder="you@college.ac.in" />
+            </label>
+            <label>Phone
+              <input value={form.phone} onChange={set('phone')} disabled={!editing} placeholder="9876543210" />
+            </label>
+          </div>
+          <h3 className="form-subhead">Vehicle</h3>
+          <div className="form-grid">
+            <label>Vehicle number
+              <input value={form.vehicleNumber} onChange={set('vehicleNumber')} disabled={!editing} placeholder="TN-38-AB-1234" />
+            </label>
+            <label>Vehicle model
+              <input value={form.vehicleModel} onChange={set('vehicleModel')} disabled={!editing} placeholder="Tata Nexon EV" />
+            </label>
+            <label>Fuel type
+              <select value={form.fuelType} onChange={set('fuelType')} disabled={!editing}>
+                <option value="EV">EV (electric)</option>
+                <option value="PETROL">Petrol</option>
+                <option value="DIESEL">Diesel</option>
+                <option value="HYBRID">Hybrid</option>
+              </select>
+            </label>
+            <label>Vehicle type
+              <select value={form.vehicleCategory} onChange={set('vehicleCategory')} disabled={!editing}>
+                <option value="FOUR_WHEELER">Four-wheeler (car)</option>
+                <option value="TWO_WHEELER">Two-wheeler (bike)</option>
+              </select>
+            </label>
+          </div>
+          {editing && <p className="muted">Clear the vehicle number to remove the saved vehicle. Campus ID ({user.campusId}) and role ({user.role}) stay fixed.</p>}
+          {formError && <p className="form-error" role="alert">{formError}</p>}
+          {editing && (
+            <div className="actions">
+              <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button>
+              <button className="ghost" type="button" disabled={busy}
+                onClick={() => { setEditing(false); setFormError(''); }}>Cancel</button>
+            </div>
+          )}
+        </form>
+      </div>
+    </section>
   );
 }
 

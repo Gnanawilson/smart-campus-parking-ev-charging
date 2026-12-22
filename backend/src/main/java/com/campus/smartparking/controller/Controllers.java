@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -54,6 +55,12 @@ public final class Controllers {
         @GetMapping("/me")
         public Dtos.UserResponse me() {
             return authService.userResponse(currentUser.currentUser());
+        }
+
+        /** Edit my profile (name, contact, department, vehicle). JWT required. */
+        @PutMapping("/me")
+        public Dtos.UserResponse updateMe(@Valid @RequestBody Dtos.UpdateProfileRequest request) {
+            return authService.updateProfile(currentUser.currentUser(), request);
         }
     }
 

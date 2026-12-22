@@ -37,29 +37,42 @@ public class AuthService {
         try {
             role = Enums.Role.fromCampusId(campusId);
         } catch (IllegalArgumentException ex) {
-            throw ApiException.badRequest(ex.getMessage());
+            throw ApiException.badRequest(ex.getMessage()
+                    + " (for example STU-2026-002 for a student or STF-2026-002 for staff)");
+        }
+        if (role == Enums.Role.ADMIN) {
+            throw ApiException.badRequest(
+                    "Admin accounts cannot be self-registered. Register with a student (STU-) or staff (STF-) campus ID.");
+        }
+        if (request.role() != null && request.role() != role) {
+            throw ApiException.badRequest("Selected role " + request.role()
+                    + " does not match campus ID " + campusId + " (" + role + "). Check the ID prefix.");
         }
         if (users.existsByCampusIdIgnoreCase(campusId)) {
-            throw ApiException.conflict("Campus ID " + campusId + " is already registered");
+            throw ApiException.conflict("Campus ID " + campusId
+                    + " is already registered. Login with that ID, or register with a different campus ID.");
+        }
+        String vehicleNumber = normalizeVehicleNumber(request.vehicleNumber());
+        if (vehicleNumber != null && vehicles.existsByRegistrationNumberIgnoreCase(vehicleNumber)) {
+            throw ApiException.conflict("Vehicle " + vehicleNumber
+                    + " is already registered to another account.");
         }
 
         AppUser user = new AppUser();
         user.setCampusId(campusId);
         user.setFullName(request.fullName().trim());
-        user.setEmail(request.email());
+        user.setEmail(blankToNull(request.email()));
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setRole(role);
-        user.setDepartment(request.department());
-        user.setPhone(request.phone());
+        user.setDepartment(blankToNull(request.department()));
+        user.setPhone(blankToNull(request.phone()));
         user = users.save(user);
 
-        if (request.vehicleNumber() != null && !request.vehicleNumber().isBlank()) {
-            if (vehicles.existsByRegistrationNumberIgnoreCase(request.vehicleNumber().trim())) {
-                throw ApiException.conflict("Vehicle " + request.vehicleNumber() + " is already registered");
-            }
+        if (vehicleNumber != null) {
             Vehicle vehicle = new Vehicle();
             vehicle.setUser(user);
-            vehicle.setRegistrationNumber(request.vehicleNumber().trim().toUpperCase());
+            vehicle.setRegistrationNumber(vehicleNumber);
+            vehicle.setModel(blankToNull(request.vehicleModel()));
             vehicle.setFuelType(request.fuelType() != null ? request.fuelType() : Enums.FuelType.PETROL);
             vehicle.setCategory(request.vehicleCategory() != null
                     ? request.vehicleCategory() : Enums.VehicleCategory.FOUR_WHEELER);
@@ -72,13 +85,61 @@ public class AuthService {
         return new Dtos.AuthResponse(jwtUtil.generateToken(user), userResponse(user));
     }
 
-    /** User profile including the primary vehicle label, e.g. "TN-38-EV-2026 · Tata Nexon EV". */
+    /**
+     * Update the logged-in user's editable profile fields and primary
+     * vehicle. Campus ID, role and Green Points never change here.
+     */
+    @Transactional
+    public Dtos.UserResponse updateProfile(AppUser user, Dtos.UpdateProfileRequest request) {
+        String vehicleNumber = normalizeVehicleNumber(request.vehicleNumber());
+        Vehicle existing = vehicles.findByUserOrderByIdAsc(user).stream().findFirst().orElse(null);
+        if (vehicleNumber != null) {
+            vehicles.findByRegistrationNumberIgnoreCase(vehicleNumber)
+                    .filter(other -> existing == null || !other.getId().equals(existing.getId()))
+                    .ifPresent(other -> {
+                        throw ApiException.conflict("Vehicle " + vehicleNumber
+                                + " is already registered to another account.");
+                    });
+        }
+
+        user.setFullName(request.fullName().trim());
+        user.setEmail(blankToNull(request.email()));
+        user.setDepartment(blankToNull(request.department()));
+        user.setPhone(blankToNull(request.phone()));
+        users.save(user);
+
+        if (vehicleNumber == null) {
+            if (existing != null) {
+                vehicles.delete(existing);
+            }
+        } else {
+            Vehicle vehicle = existing != null ? existing : new Vehicle();
+            vehicle.setUser(user);
+            vehicle.setRegistrationNumber(vehicleNumber);
+            vehicle.setModel(blankToNull(request.vehicleModel()));
+            vehicle.setFuelType(request.fuelType() != null ? request.fuelType()
+                    : existing != null ? existing.getFuelType() : Enums.FuelType.PETROL);
+            vehicle.setCategory(request.vehicleCategory() != null ? request.vehicleCategory()
+                    : existing != null ? existing.getCategory() : Enums.VehicleCategory.FOUR_WHEELER);
+            vehicles.save(vehicle);
+        }
+        return userResponse(user);
+    }
+
+    /** Full profile including structured vehicle fields for the profile page. */
     public Dtos.UserResponse userResponse(AppUser user) {
-        String vehicle = vehicles.findByUserOrderByIdAsc(user).stream().findFirst()
-                .map(v -> v.getRegistrationNumber()
-                        + (v.getModel() != null && !v.getModel().isBlank() ? " · " + v.getModel() : ""))
-                .orElse(null);
-        return Dtos.UserResponse.from(user, vehicle);
+        Vehicle vehicle = vehicles.findByUserOrderByIdAsc(user).stream().findFirst().orElse(null);
+        String label = vehicle == null ? null
+                : vehicle.getRegistrationNumber()
+                        + (vehicle.getModel() != null && !vehicle.getModel().isBlank()
+                                ? " · " + vehicle.getModel() : "");
+        return new Dtos.UserResponse(user.getId(), user.getCampusId(), user.getFullName(),
+                user.getEmail(), user.getRole(), user.getDepartment(), user.getPhone(),
+                user.getGreenPoints(), label,
+                vehicle != null ? vehicle.getRegistrationNumber() : null,
+                vehicle != null ? vehicle.getModel() : null,
+                vehicle != null ? vehicle.getFuelType() : null,
+                vehicle != null ? vehicle.getCategory() : null);
     }
 
     @Transactional(readOnly = true)
@@ -89,5 +150,14 @@ public class AuthService {
             throw ApiException.unauthorized("Invalid campus ID or password");
         }
         return new Dtos.AuthResponse(jwtUtil.generateToken(user), userResponse(user));
+    }
+
+    private static String normalizeVehicleNumber(String value) {
+        String trimmed = blankToNull(value);
+        return trimmed == null ? null : trimmed.toUpperCase();
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }

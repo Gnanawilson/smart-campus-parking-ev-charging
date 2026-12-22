@@ -163,3 +163,23 @@ footer { text-align: center; color: var(--muted); padding: 28px 0 6px; font-size
 .mode-banner.demo { background: var(--amber-bg); color: var(--amber); }
 .mode-banner.offline { background: #fde8e5; color: var(--red); }
 .pill.no_show { background: #fde8e5; color: var(--red); }
+
+/* Registration + profile (22 Dec slice) */
+.auth-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: #eef1ef; border: 1px solid var(--border); border-radius: 14px; padding: 5px; }
+.auth-toggle button { border: 0; background: transparent; padding: 10px 14px; border-radius: 10px; font-weight: 700; color: var(--muted); }
+.auth-toggle button.active { background: var(--green-900); color: #fff; }
+.auth-form { display: grid; gap: 14px; }
+.auth-form .form-grid { margin: 0; }
+.form-subhead { margin: 4px 0 0; font-size: 1rem; color: var(--green-900); }
+.form-error { background: #fde8e5; color: var(--red); border-radius: 12px; padding: 11px 14px; font-weight: 650; }
+.link-button { border: 0; background: none; padding: 0; color: var(--green-700); font-weight: 750; text-decoration: underline; }
+.profile-grid { align-items: start; margin-top: 0; }
+.profile-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.profile-head .pill { margin-left: auto; }
+.profile-avatar { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--green-900); color: #fff; font-size: 1.5rem; font-weight: 800; flex: 0 0 56px; }
+.profile-list { margin: 0; }
+.profile-list > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.profile-list > div:last-child { border-bottom: 0; }
+.profile-list dt { color: var(--muted); font-weight: 650; }
+.profile-list dd { margin: 0; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+input:disabled, select:disabled { background: #f3f6f4; color: var(--muted); }

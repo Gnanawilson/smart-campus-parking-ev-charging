@@ -8,6 +8,7 @@ import com.campus.smartparking.entity.EvCharger;
 import com.campus.smartparking.entity.ParkingSlot;
 import com.campus.smartparking.entity.ParkingZone;
 import com.campus.smartparking.entity.Payment;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -23,14 +24,23 @@ public final class Dtos {
     private Dtos() {
     }
 
+    /**
+     * Self-registration for a new student or staff member. The role is
+     * encoded in the campus ID prefix (STU- / STF-); if the client also
+     * sends a role it must match that prefix. Admin accounts are never
+     * self-registered.
+     */
     public record RegisterRequest(
-            @NotBlank String campusId,
-            @NotBlank String fullName,
-            String email,
-            @NotBlank @Size(min = 6, max = 72) String password,
-            String department,
-            String phone,
-            String vehicleNumber,
+            @NotBlank(message = "Campus ID is required") @Size(max = 30) String campusId,
+            @NotBlank(message = "Full name is required") @Size(max = 100) String fullName,
+            Enums.Role role,
+            @Email(message = "Enter a valid email address") @Size(max = 120) String email,
+            @NotBlank(message = "Password is required")
+            @Size(min = 6, max = 72, message = "Password must be at least 6 characters") String password,
+            @Size(max = 100) String department,
+            @Size(max = 20) String phone,
+            @Size(max = 20) String vehicleNumber,
+            @Size(max = 60) String vehicleModel,
             Enums.FuelType fuelType,
             Enums.VehicleCategory vehicleCategory) {
     }
@@ -38,15 +48,31 @@ public final class Dtos {
     public record LoginRequest(@NotBlank String campusId, @NotBlank String password) {
     }
 
-    public record UserResponse(Long id, String campusId, String fullName, String email,
-                               Enums.Role role, String department, int greenPoints, String vehicle) {
-        public static UserResponse from(AppUser user) {
-            return from(user, null);
-        }
+    /**
+     * Editable profile fields. Campus ID, role and Green Points are
+     * deliberately absent: they can never be changed from the profile page.
+     * A blank vehicleNumber removes the saved vehicle.
+     */
+    public record UpdateProfileRequest(
+            @NotBlank(message = "Full name is required") @Size(max = 100) String fullName,
+            @Email(message = "Enter a valid email address") @Size(max = 120) String email,
+            @Size(max = 100) String department,
+            @Size(max = 20) String phone,
+            @Size(max = 20) String vehicleNumber,
+            @Size(max = 60) String vehicleModel,
+            Enums.FuelType fuelType,
+            Enums.VehicleCategory vehicleCategory) {
+    }
 
-        public static UserResponse from(AppUser user, String vehicle) {
+    public record UserResponse(Long id, String campusId, String fullName, String email,
+                               Enums.Role role, String department, String phone,
+                               int greenPoints, String vehicle,
+                               String vehicleNumber, String vehicleModel,
+                               Enums.FuelType fuelType, Enums.VehicleCategory vehicleCategory) {
+        public static UserResponse from(AppUser user) {
             return new UserResponse(user.getId(), user.getCampusId(), user.getFullName(),
-                    user.getEmail(), user.getRole(), user.getDepartment(), user.getGreenPoints(), vehicle);
+                    user.getEmail(), user.getRole(), user.getDepartment(), user.getPhone(),
+                    user.getGreenPoints(), null, null, null, null, null);
         }
     }
 

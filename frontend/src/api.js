@@ -72,7 +72,18 @@ export const api = {
     if (result?.token) localStorage.setItem('campuspark-token', result.token);
     return result;
   },
+  async register(payload) {
+    const result = await request('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }, 10000);
+    if (result?.token) localStorage.setItem('campuspark-token', result.token);
+    return result;
+  },
   me() { return request('/api/auth/me'); },
+  updateProfile(payload) {
+    return request('/api/auth/me', { method: 'PUT', body: JSON.stringify(payload) }, 10000);
+  },
   zones() { return request('/api/parking/zones'); },
   chargers() { return request('/api/chargers'); },
   createBooking(payload) {

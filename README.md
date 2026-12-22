@@ -6,6 +6,7 @@ A smart system for campus parking and EV charging, used by **students, staff and
 
 ## Features
 
+- Registration for new students/staff (unique campus ID + vehicle) and an editable profile page
 - Live parking availability by zone, with a real-time slot grid
 - Parking slot booking with QR pass, check-in/check-out and overstay fines
 - EV charger booking with charging sessions and cost calculation
@@ -86,13 +87,23 @@ chargers) is seeded automatically on first start.
 The role is detected from the ID prefix. Login as admin to see the
 occupancy / revenue / peak-hours dashboard.
 
+New students and staff can use the **Register** tab on the login page
+(campus ID, name, role, department, contact, vehicle details, password).
+Registration needs the live backend — it never creates a fake demo account,
+and a duplicate campus ID or vehicle number is shown as a clear error.
+Admin accounts cannot be self-registered. After login, the **Profile** tab
+shows the saved details and vehicle; name, department, email, phone and
+vehicle can be edited and saved to the database, while campus ID, role and
+Green Points stay fixed.
+
 ## API overview
 
 | Method | Endpoint                      | Purpose                                  |
 | ------ | ----------------------------- | ---------------------------------------- |
 | POST   | `/api/auth/register`          | Register with a specific campus ID       |
 | POST   | `/api/auth/login`             | Login, returns JWT                       |
-| GET    | `/api/auth/me`                | Current user                             |
+| GET    | `/api/auth/me`                | Current user profile (with vehicle)      |
+| PUT    | `/api/auth/me`                | Edit my profile (ID/role stay fixed)     |
 | GET    | `/api/health`                 | Public liveness probe (Live/Demo banner) |
 | GET    | `/api/parking/zones`          | Zones with live slot grid                |
 | GET    | `/api/chargers`               | EV chargers and status                   |

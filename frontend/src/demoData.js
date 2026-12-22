@@ -50,15 +50,20 @@ export const demoChargers = [
 export const demoUsers = {
   'STU-2026-001': {
     campusId: 'STU-2026-001', name: 'Wilson', role: 'STUDENT', department: 'Computer Science',
-    vehicle: 'TN-38-EV-2026 · EV car', greenPoints: 340, wallet: 500
+    email: '', phone: '', vehicle: 'TN-38-EV-2026 · Tata Nexon EV',
+    vehicleNumber: 'TN-38-EV-2026', vehicleModel: 'Tata Nexon EV',
+    fuelType: 'EV', vehicleCategory: 'FOUR_WHEELER', greenPoints: 340, wallet: 500
   },
   'STF-2026-001': {
     campusId: 'STF-2026-001', name: 'Dr. Priya Sharma', role: 'STAFF', department: 'CSE Faculty',
-    vehicle: 'TN-38-AB-4411 · Petrol car', greenPoints: 180, wallet: 750
+    email: '', phone: '', vehicle: 'TN-38-AB-4411 · Hyundai i20',
+    vehicleNumber: 'TN-38-AB-4411', vehicleModel: 'Hyundai i20',
+    fuelType: 'PETROL', vehicleCategory: 'FOUR_WHEELER', greenPoints: 180, wallet: 750
   },
   'ADM-001': {
     campusId: 'ADM-001', name: 'Campus Admin', role: 'ADMIN', department: 'Estate Office',
-    vehicle: '—', greenPoints: 0, wallet: 0
+    email: '', phone: '', vehicle: '—', vehicleNumber: '', vehicleModel: '',
+    fuelType: 'PETROL', vehicleCategory: 'FOUR_WHEELER', greenPoints: 0, wallet: 0
   }
 };
 
