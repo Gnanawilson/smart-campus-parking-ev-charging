@@ -85,6 +85,7 @@ export const api = {
     return request('/api/auth/me', { method: 'PUT', body: JSON.stringify(payload) }, 10000);
   },
   zones() { return request('/api/parking/zones'); },
+  recommendation() { return request('/api/parking/recommendation'); },
   chargers() { return request('/api/chargers'); },
   createBooking(payload) {
     return request('/api/bookings', { method: 'POST', body: JSON.stringify(payload) }, 10000);

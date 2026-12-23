@@ -6,13 +6,17 @@ const slotPattern = [
 ];
 
 function makeSlots(prefix, count, offset = 0, evEvery = 0) {
-  return Array.from({ length: count }, (_, i) => ({
-    id: `${prefix}-${String(i + 1).padStart(2, '0')}`,
-    code: `${prefix}-${String(i + 1).padStart(2, '0')}`,
-    status: slotPattern[(i + offset) % slotPattern.length],
-    type: evEvery && (i + 1) % evEvery === 0 ? 'EV' : i % 9 === 0 ? 'ACCESSIBLE' : 'STANDARD',
-    vehicleCategory: i % 5 === 0 ? 'TWO_WHEELER' : 'FOUR_WHEELER'
-  }));
+  return Array.from({ length: count }, (_, i) => {
+    const type = evEvery && (i + 1) % evEvery === 0 ? 'EV' : i % 9 === 0 ? 'ACCESSIBLE' : 'STANDARD';
+    return {
+      id: `${prefix}-${String(i + 1).padStart(2, '0')}`,
+      code: `${prefix}-${String(i + 1).padStart(2, '0')}`,
+      status: slotPattern[(i + offset) % slotPattern.length],
+      type,
+      // EV charging bays are car-sized, matching the backend seed data.
+      vehicleCategory: i % 5 === 0 && type !== 'EV' ? 'TWO_WHEELER' : 'FOUR_WHEELER'
+    };
+  });
 }
 
 export const demoZones = [

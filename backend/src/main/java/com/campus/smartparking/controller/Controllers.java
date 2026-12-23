@@ -10,6 +10,7 @@ import com.campus.smartparking.service.BookingService;
 import com.campus.smartparking.service.CurrentUserService;
 import com.campus.smartparking.service.NotificationService;
 import com.campus.smartparking.service.PaymentService;
+import com.campus.smartparking.service.RecommendationService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -78,9 +79,14 @@ public final class Controllers {
     @RequestMapping("/api/parking")
     public static class ParkingController {
         private final ParkingZoneRepository zones;
+        private final RecommendationService recommendations;
+        private final CurrentUserService currentUser;
 
-        public ParkingController(ParkingZoneRepository zones) {
+        public ParkingController(ParkingZoneRepository zones, RecommendationService recommendations,
+                                 CurrentUserService currentUser) {
             this.zones = zones;
+            this.recommendations = recommendations;
+            this.currentUser = currentUser;
         }
 
         /** Live availability: every zone with its slot grid. */
@@ -88,6 +94,16 @@ public final class Controllers {
         @Transactional(readOnly = true)
         public List<Dtos.ZoneResponse> zones() {
             return zones.findAllByOrderByIdAsc().stream().map(Dtos.ZoneResponse::from).toList();
+        }
+
+        /**
+         * Smart recommendation: the best free slot for the logged-in user,
+         * scored from live availability, distance, price, a free charger in
+         * the zone, and the user's saved vehicle (fuel + category).
+         */
+        @GetMapping("/recommendation")
+        public Dtos.RecommendationResponse recommendation() {
+            return recommendations.recommend(currentUser.currentUser());
         }
     }
 

@@ -92,6 +92,77 @@ function mapUser(u) {
   };
 }
 
+/**
+ * Demo-mode mirror of the backend RecommendationService rules, run on the
+ * built-in sample data only. In LIVE mode the recommendation always comes
+ * from GET /api/parking/recommendation — never from this function.
+ */
+function localRecommendation(zones, chargers, user) {
+  if (!user) return null;
+  const electric = user.fuelType === 'EV' || user.fuelType === 'HYBRID';
+  const category = user.vehicleNumber ? user.vehicleCategory : null;
+  const basedOn = user.vehicleNumber
+    ? `Based on your saved vehicle: ${user.vehicleNumber} (${user.fuelType}, ${category === 'TWO_WHEELER' ? 'two-wheeler' : 'four-wheeler'})`
+    : 'No vehicle saved yet — add it in Profile and the pick will match your fuel type and vehicle size.';
+  const scoreAll = (allowEvBayForNonEv) => {
+    const scored = [];
+    for (const zone of zones) {
+      const stats = zoneStats(zone);
+      const metres = parseInt(String(zone.distance).replace(/[^0-9]/g, ''), 10) || 0;
+      const freeCharger = chargers.some((c) => c.zone === zone.name && c.status === 'AVAILABLE');
+      for (const slot of zone.slots) {
+        if (slot.status !== 'AVAILABLE' || slot.type === 'ACCESSIBLE') continue;
+        if (slot.type === 'STAFF_RESERVED' && user.role === 'STUDENT') continue;
+        if (slot.type === 'EV' && !electric && !allowEvBayForNonEv) continue;
+        if (category && slot.vehicleCategory !== category) continue;
+        let score = Math.max(0, 30 - metres / 25)
+          + (stats.total ? (stats.available / stats.total) * 20 : 0)
+          + Math.min(stats.available, 10)
+          + Math.max(0, 15 - zone.hourlyRate / 2);
+        const reasons = [];
+        if (electric && slot.type === 'EV') { score += 20; reasons.push('EV bay for your electric vehicle'); }
+        if (electric && freeCharger) { score += 10; reasons.push('a charger is free in this zone, so Park + Charge works'); }
+        reasons.push(`${zone.name} is ${zone.distance} away`);
+        reasons.push(`${stats.available} of ${stats.total} slots free in ${zone.name} right now`);
+        reasons.push(`${money(zone.hourlyRate)}/hr`);
+        scored.push({ zone, slot, score, reasons, stats });
+      }
+    }
+    return scored.sort((a, b) => b.score - a.score || a.slot.code.localeCompare(b.slot.code));
+  };
+  let scored = scoreAll(false);
+  let relaxed = false;
+  if (!scored.length && !electric) { scored = scoreAll(true); relaxed = scored.length > 0; }
+  if (!scored.length) {
+    return {
+      available: false, basedOn, alternatives: [],
+      reason: 'No suitable slot is free right now. Accessible bays are kept free for people who need them, so they are never recommended here. Please check again in a few minutes.'
+    };
+  }
+  const toShape = ({ zone, slot, score, reasons, stats }, alternatives) => {
+    const all = relaxed && slot.type === 'EV'
+      ? ['only EV bays are free right now, so this is the fallback pick', ...reasons] : reasons;
+    const joined = all.join(' · ');
+    return {
+      available: true, slotCode: slot.code, zoneId: zone.id, zoneName: zone.name,
+      slotType: slot.type, distance: zone.distance, hourlyRate: zone.hourlyRate,
+      zoneAvailableSlots: stats.available, zoneTotalSlots: stats.total,
+      score: Math.round(score * 10) / 10,
+      reason: `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`,
+      reasons: all, basedOn, alternatives
+    };
+  };
+  const alternatives = [];
+  for (const candidate of scored.slice(1)) {
+    if (alternatives.length >= 2) break;
+    if (candidate.zone.id === scored[0].zone.id) continue;
+    if (alternatives.some((a) => a.zoneId === candidate.zone.id)) continue;
+    alternatives.push(toShape(candidate, []));
+  }
+  if (!alternatives.length && scored[1]) alternatives.push(toShape(scored[1], []));
+  return toShape(scored[0], alternatives);
+}
+
 function QrPass({ value }) {
   const cells = useMemo(() => {
     let seed = 0;
@@ -121,6 +192,8 @@ export default function App() {
   const [notifications, setNotifications] = useState(initialNotifications);
   const [adminSummary, setAdminSummary] = useState(null);
   const [zoneId, setZoneId] = useState(1);
+  const [zoneFilter, setZoneFilter] = useState('ALL');
+  const [liveRecommendation, setLiveRecommendation] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [selectedCharger, setSelectedCharger] = useState(null);
   const [bundle, setBundle] = useState(true);
@@ -141,6 +214,14 @@ export default function App() {
     return { total: acc.total + s.total, available: acc.available + s.available, occupied: acc.occupied + s.occupied };
   }, { total: 0, available: 0, occupied: 0 }), [zones]);
   const unread = notifications.filter((n) => !n.read).length;
+  // LIVE: recommendation computed by the backend from live data.
+  // DEMO: same rules on sample data, always labelled as demo in the UI.
+  const recommendation = useMemo(
+    () => (mode === 'live' ? liveRecommendation : localRecommendation(zones, chargers, user)),
+    [mode, liveRecommendation, zones, chargers, user]
+  );
+  const bookingZone = (selectedSlot && zones.find((z) => z.id === selectedSlot.zoneId)) || zone;
+  const visibleZones = zoneFilter === 'ALL' ? zones : zones.filter((z) => z.id === zoneFilter);
   const isPeak = Number(startTime.slice(0, 2)) >= 9 && Number(startTime.slice(0, 2)) < 11;
   const isSolar = Number(startTime.slice(0, 2)) >= 11 && Number(startTime.slice(0, 2)) < 15;
 
@@ -157,7 +238,8 @@ export default function App() {
       ['chargers', api.chargers()],
       ['bookings', api.myBookings()],
       ['notifications', api.notifications()],
-      ['me', api.me()]
+      ['me', api.me()],
+      ['recommendation', api.recommendation()]
     ];
     if (role === 'ADMIN') jobs.push(['admin', api.adminSummary()]);
     const results = await Promise.allSettled(jobs.map(([, p]) => p));
@@ -173,12 +255,14 @@ export default function App() {
         const mapped = value.map(mapZone);
         setZones(mapped);
         setZoneId((prev) => (mapped.some((z) => z.id === prev) ? prev : mapped[0].id));
+        setZoneFilter((prev) => (prev === 'ALL' || mapped.some((z) => z.id === prev) ? prev : 'ALL'));
       }
       if (key === 'chargers' && Array.isArray(value)) setChargers(value.map(mapCharger));
       if (key === 'bookings' && Array.isArray(value)) setBookings(value.map(mapBooking));
       if (key === 'notifications' && Array.isArray(value)) setNotifications(value.map(mapNotification));
       if (key === 'me' && value) setUser((prev) => (prev ? { ...prev, ...mapUser(value) } : prev));
       if (key === 'admin' && value) setAdminSummary(value);
+      if (key === 'recommendation' && value) setLiveRecommendation(value);
     });
     setConnected(!anyUnreachable);
     if (!anyUnreachable) setUpdatedAt(new Date());
@@ -243,6 +327,9 @@ export default function App() {
       setUser(mapUser(result.user));
       setBookings([]);
       setNotifications([]);
+      setLiveRecommendation(null);
+      setZoneFilter('ALL');
+      setSelectedSlot(null);
       setView(result.user.role === 'ADMIN' ? 'admin' : 'home');
       setToast(`Welcome back, ${result.user.fullName} — live backend connected`);
       await refreshLive(result.user.role);
@@ -283,6 +370,9 @@ export default function App() {
       setUser(mapUser(result.user));
       setBookings([]);
       setNotifications([]);
+      setLiveRecommendation(null);
+      setZoneFilter('ALL');
+      setSelectedSlot(null);
       setView('profile');
       setToast(`Account created — welcome, ${result.user.fullName}. This is your profile.`);
       await refreshLive(result.user.role);
@@ -321,6 +411,8 @@ export default function App() {
       setUser((prev) => ({ ...prev, ...mapUser(updated) }));
       setConnected(true);
       setToast('Profile saved to the backend database.');
+      // Vehicle may have changed: recompute the smart recommendation.
+      refreshLive(updated.role);
       return true;
     } catch (error) {
       setToast(error.unreachable
@@ -342,6 +434,9 @@ export default function App() {
     setBookings(initialBookings);
     setNotifications(initialNotifications);
     setAdminSummary(null);
+    setLiveRecommendation(null);
+    setZoneFilter('ALL');
+    setSelectedSlot(null);
     setView('home');
   }
 
@@ -349,10 +444,30 @@ export default function App() {
     setNotifications((prev) => [{ id: Date.now(), title, message, time: 'Just now', read: false, tone }, ...prev]);
   }
 
+  function selectSlot(slot, slotZone) {
+    setZoneId(slotZone.id);
+    setSelectedSlot({ ...slot, zoneId: slotZone.id });
+  }
+
+  /** Jump from the smart recommendation straight into its booking sheet. */
+  function bookRecommended(rec) {
+    if (!rec?.available) return;
+    const recZone = zones.find((z) => z.id === rec.zoneId);
+    const recSlot = recZone?.slots.find((s) => s.code === rec.slotCode);
+    if (!recZone || !recSlot || recSlot.status !== 'AVAILABLE') {
+      setToast('That recommended slot was just taken. Refreshing availability…');
+      if (mode === 'live') refreshLive(user.role);
+      return;
+    }
+    setZoneFilter(recZone.id);
+    selectSlot(recSlot, recZone);
+    setView('parking');
+  }
+
   async function confirmParking() {
     if (!selectedSlot || busy) return;
-    const rate = isPeak ? zone.peakRate : zone.hourlyRate;
-    const bundleCharger = bundle ? chargers.find((c) => c.zone === zone.name && c.status === 'AVAILABLE') : null;
+    const rate = isPeak ? bookingZone.peakRate : bookingZone.hourlyRate;
+    const bundleCharger = bundle ? chargers.find((c) => c.zone === bookingZone.name && c.status === 'AVAILABLE') : null;
     // Same estimate formula as the backend: power x hours x 0.8, capped at 40 kWh.
     const chargeKwh = bundleCharger ? Math.min(40, bundleCharger.powerKw * duration * 0.8) : 0;
     const amount = Math.round(rate * duration + (bundleCharger ? chargeKwh * bundleCharger.pricePerKwh : 0));
@@ -383,14 +498,14 @@ export default function App() {
     const id = `BKG-${1043 + bookings.length}`;
     const booking = {
       id, type: bundleCharger ? 'BUNDLE' : 'PARKING',
-      title: `${zone.name} · Slot ${selectedSlot.code}${bundleCharger ? ` + ${bundleCharger.code}` : ''}`,
+      title: `${bookingZone.name} · Slot ${selectedSlot.code}${bundleCharger ? ` + ${bundleCharger.code}` : ''}`,
       date: date === today() ? 'Today' : date, time: `${startTime} · ${duration} hr`,
       status: 'CONFIRMED', amount, qr: `CP-${id}-${selectedSlot.code}`,
       detail: bundleCharger
         ? `Park + Charge bundle · est. ${chargeKwh.toFixed(1)} kWh by departure${isSolar ? ' · solar hours, +60 Green Points' : ''}`
         : `${money(rate)}/hr${isPeak ? ' peak rate' : ''} · free cancellation up to 30 min before`
     };
-    setZones((prev) => prev.map((z) => z.id !== zone.id ? z : {
+    setZones((prev) => prev.map((z) => z.id !== bookingZone.id ? z : {
       ...z, slots: z.slots.map((s) => s.code === selectedSlot.code ? { ...s, status: 'BOOKED' } : s)
     }));
     if (bundleCharger) {
@@ -506,7 +621,8 @@ export default function App() {
       <main>
         {view === 'home' && (
           <Home user={user} zones={zones} chargers={chargers} totals={totals} mode={mode}
-            go={(v, zid) => { if (zid) setZoneId(zid); setView(v); }} />
+            recommendation={recommendation} onBookRecommended={bookRecommended}
+            go={(v, zid) => { if (zid) { setZoneId(zid); setZoneFilter(zid); } setView(v); }} />
         )}
 
         {view === 'parking' && (
@@ -515,48 +631,47 @@ export default function App() {
               <div><h1>Live parking availability</h1><p><span className="live-dot" /> {backendLive ? 'Live from backend' : mode === 'demo' ? 'Demo data' : 'Last live data'} · updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {totals.available} of {totals.total} slots free</p></div>
               <label className="toggle"><input type="checkbox" checked={onlyAvailable} onChange={(e) => setOnlyAvailable(e.target.checked)} /> Available only</label>
             </div>
-            <div className="zone-tabs">
+
+            <RecommendationCard recommendation={recommendation} mode={mode} backendLive={backendLive}
+              onBook={bookRecommended} />
+
+            <div className="zone-tabs" role="tablist" aria-label="Filter by zone">
+              <button role="tab" aria-selected={zoneFilter === 'ALL'}
+                className={zoneFilter === 'ALL' ? 'active' : ''}
+                onClick={() => { setZoneFilter('ALL'); setSelectedSlot(null); }}>
+                <strong>All zones</strong>
+                <small>{totals.available}/{totals.total} free</small>
+              </button>
               {zones.map((z) => {
-                const s = zoneStats(z);
+                const stats = zoneStats(z);
                 return (
-                  <button key={z.id} className={z.id === zone.id ? 'active' : ''} onClick={() => { setZoneId(z.id); setSelectedSlot(null); }}>
-                    <strong>{z.name}</strong><small>{s.available} free · {s.occupancy}% full</small>
+                  <button key={z.id} role="tab" aria-selected={zoneFilter === z.id}
+                    className={zoneFilter === z.id ? 'active' : ''}
+                    onClick={() => { setZoneFilter(z.id); setZoneId(z.id); setSelectedSlot(null); }}>
+                    <strong>{z.name}</strong>
+                    <small>{stats.available}/{stats.total} free · {stats.occupancy}% full</small>
                   </button>
                 );
               })}
             </div>
-            <div className="card">
-              <div className="zone-meta">
-                <div><h2>{zone.name}</h2><p>{zone.description} · {zone.distance}</p></div>
-                <div className="rate">{money(zone.hourlyRate)}/hr<small>peak {money(zone.peakRate)}/hr · {zoneStats(zone).occupancy}% full now</small></div>
-              </div>
-              <div className="legend">
-                <span><i className="sw available" />Available</span><span><i className="sw booked" />Booked</span>
-                <span><i className="sw occupied" />Occupied</span><span><i className="sw maintenance" />Maintenance</span>
-                <span>EV = charging bay</span>
-              </div>
-              <div className="slot-grid">
-                {zone.slots.filter((s) => !onlyAvailable || s.status === 'AVAILABLE').map((slot) => (
-                  <button key={slot.code} disabled={slot.status !== 'AVAILABLE'}
-                    className={`slot ${slot.status.toLowerCase()} ${selectedSlot?.code === slot.code ? 'selected' : ''}`}
-                    onClick={() => setSelectedSlot(slot)}>
-                    <strong>{slot.code}</strong><small>{slot.type === 'EV' ? 'EV bay' : slot.type === 'ACCESSIBLE' ? 'Accessible' : slot.type === 'STAFF_RESERVED' ? 'Staff' : slot.status}</small>
-                  </button>
-                ))}
-              </div>
-              <p className="hint">Smart pick for you: <strong>{zone.slots.find((s) => s.status === 'AVAILABLE' && s.type === 'EV')?.code || zone.slots.find((s) => s.status === 'AVAILABLE')?.code || '—'}</strong> — closest free {zone.name} bay for your EV, about {zone.distance} from your block.</p>
-            </div>
+
+            {visibleZones.map((visibleZone) => (
+              <ZoneSection key={visibleZone.id} zone={visibleZone} onlyAvailable={onlyAvailable}
+                selectedSlot={selectedSlot} recommendedSlotCode={recommendation?.available ? recommendation.slotCode : null}
+                onSelect={(slot) => selectSlot(slot, visibleZone)} />
+            ))}
+
             {selectedSlot && (
-              <BookingSheet title={`Book slot ${selectedSlot.code} · ${zone.name}`}
+              <BookingSheet title={`Book slot ${selectedSlot.code} · ${bookingZone.name}`}
                 date={date} setDate={setDate} startTime={startTime} setStartTime={setStartTime}
                 duration={duration} setDuration={setDuration} isPeak={isPeak} isSolar={isSolar} busy={busy}
                 extra={(
                   <label className="bundle">
                     <input type="checkbox" checked={bundle} onChange={(e) => setBundle(e.target.checked)} />
-                    <span><strong>Park + Charge bundle</strong><small>Add the free {zone.name} EV charger and charge while you park. We suggest finishing by departure time{isSolar ? ' — solar hours, best Green Points' : ''}.</small></span>
+                    <span><strong>Park + Charge bundle</strong><small>Add the free {bookingZone.name} EV charger and charge while you park. We suggest finishing by departure time{isSolar ? ' — solar hours, best Green Points' : ''}.</small></span>
                   </label>
                 )}
-                price={Math.round((isPeak ? zone.peakRate : zone.hourlyRate) * duration)}
+                price={Math.round((isPeak ? bookingZone.peakRate : bookingZone.hourlyRate) * duration)}
                 priceNote={bundle ? '+ charging by kWh used' : undefined}
                 onConfirm={confirmParking} onClose={() => setSelectedSlot(null)} />
             )}
@@ -959,11 +1074,9 @@ function Profile({ user, mode, busy, onSave }) {
   );
 }
 
-function Home({ user, zones, chargers, totals, mode, go }) {
+function Home({ user, zones, chargers, totals, mode, go, recommendation, onBookRecommended }) {
   const freeChargers = chargers.filter((c) => c.status === 'AVAILABLE').length;
   const blockA = zones[0];
-  const smartSlot = blockA?.slots.find((s) => s.status === 'AVAILABLE' && s.type === 'EV')
-    || blockA?.slots.find((s) => s.status === 'AVAILABLE');
   return (
     <section>
       <div className="hero card">
@@ -993,7 +1106,7 @@ function Home({ user, zones, chargers, totals, mode, go }) {
           const s = zoneStats(zone);
           return (
             <button className="card zone-card" key={zone.id} onClick={() => go('parking', zone.id)}>
-              <div className="charger-head"><strong>{zone.name}</strong><span className="pill available">{s.available} free</span></div>
+              <div className="charger-head"><strong>{zone.name}</strong><span className="pill available">{s.available}/{s.total} free</span></div>
               <p>{zone.description}</p>
               <div className="progress"><span style={{ width: `${s.occupancy}%` }} /></div>
               <small>{s.occupancy}% full · {money(zone.hourlyRate)}/hr · peak {money(zone.peakRate)}/hr</small>
@@ -1018,18 +1131,108 @@ function Home({ user, zones, chargers, totals, mode, go }) {
             <button className="primary" onClick={() => go('ev')}>Earn points</button>
           </div>
         )}
-        <div className="card">
-          <h2>Smart recommendation</h2>
-          {smartSlot ? (
-            <p>Best pick right now: <strong>{blockA.name} slot {smartSlot.code}</strong>{smartSlot.type === 'EV' ? ' (EV bay)' : ''}, about {blockA.distance} from your block, at {money(blockA.hourlyRate)}/hr.</p>
-          ) : (
-            <p>{blockA?.name} is full right now. Try another zone from the list above.</p>
-          )}
-          <p className="muted">Library is cheaper after 11 AM if you can walk a little further.</p>
-          <button className="primary" onClick={() => go('parking', blockA?.id)}>See {blockA?.name} slots</button>
-        </div>
+        <RecommendationCard recommendation={recommendation} mode={mode}
+          backendLive={mode === 'live'} onBook={onBookRecommended} compact />
       </div>
     </section>
+  );
+}
+
+/**
+ * Smart slot recommendation card. In LIVE mode the pick, score and reason
+ * come from the backend (GET /api/parking/recommendation); in DEMO mode the
+ * same rules run on sample data and the card says so.
+ */
+function RecommendationCard({ recommendation, mode, backendLive, onBook, compact = false }) {
+  const sourceLabel = mode === 'live'
+    ? (backendLive ? '🟢 LIVE pick from backend data' : '🔴 Last live pick — backend connection lost')
+    : '🟡 DEMO sample pick — start the backend for a live recommendation';
+  if (!recommendation) {
+    return (
+      <div className="card recommendation">
+        <div className="charger-head"><h2>⭐ Smart recommendation</h2><span className="pill">{sourceLabel}</span></div>
+        <p className="muted">Loading your smart pick…</p>
+      </div>
+    );
+  }
+  if (!recommendation.available) {
+    return (
+      <div className="card recommendation">
+        <div className="charger-head"><h2>⭐ Smart recommendation</h2><span className="pill">{sourceLabel}</span></div>
+        <p>{recommendation.reason}</p>
+        {recommendation.basedOn && <p className="muted">{recommendation.basedOn}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="card recommendation">
+      <div className="charger-head">
+        <h2>⭐ Smart recommendation</h2>
+        <span className="pill available">Score {recommendation.score}</span>
+      </div>
+      <p className="recommendation-pick">
+        <strong>{recommendation.zoneName} · Slot {recommendation.slotCode}</strong>
+        {recommendation.slotType === 'EV' && <span className="pill available">EV bay</span>}
+        {recommendation.slotType === 'STAFF_RESERVED' && <span className="pill booked">Staff bay</span>}
+      </p>
+      <p>{recommendation.reason}</p>
+      <p className="muted">
+        {recommendation.zoneAvailableSlots}/{recommendation.zoneTotalSlots} free in {recommendation.zoneName}
+        {' · '}{recommendation.distance} away · {money(recommendation.hourlyRate)}/hr
+      </p>
+      {recommendation.basedOn && <p className="muted">{recommendation.basedOn}</p>}
+      <p className="muted">{sourceLabel}</p>
+      <div className="actions">
+        <button className="primary" onClick={() => onBook(recommendation)}>
+          Book slot {recommendation.slotCode}
+        </button>
+        {!compact && (recommendation.alternatives || []).map((alt) => (
+          <button key={alt.slotCode} className="ghost" onClick={() => onBook(alt)}>
+            Alternative: {alt.zoneName} {alt.slotCode} · {money(alt.hourlyRate)}/hr
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One zone's slot grid, used for both the All-zones and single-zone views. */
+function ZoneSection({ zone, onlyAvailable, selectedSlot, recommendedSlotCode, onSelect }) {
+  const stats = zoneStats(zone);
+  const visibleSlots = zone.slots.filter((slot) => !onlyAvailable || slot.status === 'AVAILABLE');
+  return (
+    <div className="card zone-section">
+      <div className="zone-meta">
+        <div>
+          <h2>{zone.name}</h2>
+          <p>{zone.description} · {zone.distance} · {stats.available}/{stats.total} free</p>
+        </div>
+        <div className="rate">{money(zone.hourlyRate)}/hr<small>peak {money(zone.peakRate)}/hr · {stats.occupancy}% full now</small></div>
+      </div>
+      <div className="legend">
+        <span><i className="sw available" />Available</span><span><i className="sw booked" />Booked</span>
+        <span><i className="sw occupied" />Occupied</span><span><i className="sw maintenance" />Maintenance</span>
+        <span>EV = charging bay</span><span>⭐ = smart pick</span>
+      </div>
+      {visibleSlots.length === 0 ? (
+        <p className="hint amber">
+          {stats.available === 0
+            ? `${zone.name} is full right now (${stats.available}/${stats.total} free). Try another zone filter above.`
+            : `No slots match this filter in ${zone.name}.`}
+        </p>
+      ) : (
+        <div className="slot-grid">
+          {visibleSlots.map((slot) => (
+            <button key={slot.code} disabled={slot.status !== 'AVAILABLE'}
+              className={`slot ${slot.status.toLowerCase()} ${selectedSlot?.code === slot.code ? 'selected' : ''} ${recommendedSlotCode === slot.code ? 'recommended' : ''}`}
+              onClick={() => onSelect(slot)}>
+              <strong>{recommendedSlotCode === slot.code ? '⭐ ' : ''}{slot.code}</strong>
+              <small>{slot.type === 'EV' ? 'EV bay' : slot.type === 'ACCESSIBLE' ? 'Accessible' : slot.type === 'STAFF_RESERVED' ? 'Staff' : slot.status}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

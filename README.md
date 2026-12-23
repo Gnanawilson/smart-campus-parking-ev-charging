@@ -7,11 +7,11 @@ A smart system for campus parking and EV charging, used by **students, staff and
 ## Features
 
 - Registration for new students/staff (unique campus ID + vehicle) and an editable profile page
-- Live parking availability by zone, with a real-time slot grid
+- Live parking availability with zone filters (All / Block A / Block B / Library / Hostel, honest available/total counts) and a real-time slot grid
 - Parking slot booking with QR pass, check-in/check-out and overstay fines
 - EV charger booking with charging sessions and cost calculation
 - **Park + Charge bundle** — book parking and charging together, with a suggested charging window based on departure time
-- Smart slot recommendation based on destination block and vehicle type
+- **Smart slot recommendation** (`GET /api/parking/recommendation`) — scores every free slot from live data (EV-bay match for the user's saved vehicle, free charger in the zone, distance, zone availability, price), never recommends accessible bays or staff bays to students, and explains the pick in plain words with a score and alternatives
 - No-show auto-release with waitlist, dynamic peak/off-peak pricing
 - Payments, notifications, and an admin dashboard with analytics
 - Green Points for off-peak/solar-hour charging, plus availability prediction
@@ -106,6 +106,7 @@ Green Points stay fixed.
 | PUT    | `/api/auth/me`                | Edit my profile (ID/role stay fixed)     |
 | GET    | `/api/health`                 | Public liveness probe (Live/Demo banner) |
 | GET    | `/api/parking/zones`          | Zones with live slot grid                |
+| GET    | `/api/parking/recommendation` | Smart slot pick for the logged-in user   |
 | GET    | `/api/chargers`               | EV chargers and status                   |
 | POST   | `/api/bookings`               | Book parking / EV / Park+Charge bundle   |
 | GET    | `/api/bookings/my`            | My bookings                              |

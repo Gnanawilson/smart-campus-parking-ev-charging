@@ -183,3 +183,10 @@ footer { text-align: center; color: var(--muted); padding: 28px 0 6px; font-size
 .profile-list dt { color: var(--muted); font-weight: 650; }
 .profile-list dd { margin: 0; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
 input:disabled, select:disabled { background: #f3f6f4; color: var(--muted); }
+
+/* Smart recommendation + zone filters (23 Dec slice) */
+.recommendation { margin-bottom: 14px; border-left: 6px solid var(--amber); }
+.recommendation-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 1.25rem; }
+.zone-section { margin-bottom: 14px; }
+.slot.recommended { outline: 3px solid var(--amber); outline-offset: 1px; }
+.slot.selected.recommended { outline-color: var(--green-900); }

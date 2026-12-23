@@ -123,10 +123,14 @@ public class SeedDataLoader implements CommandLineRunner {
             ParkingSlot slot = new ParkingSlot();
             slot.setZone(zone);
             slot.setCode(prefix + "-" + String.format("%02d", i));
-            slot.setStatus(pattern.get((i - 1) % pattern.size()));
+            // Offset by one so the EV bays (every evEvery-th slot) are not
+            // all seeded OCCUPIED: the smart recommendation needs a free
+            // EV bay near Block A to demo properly.
+            slot.setStatus(pattern.get(i % pattern.size()));
             slot.setType(i % evEvery == 0 ? Enums.SlotType.EV
                     : i % 9 == 0 ? Enums.SlotType.ACCESSIBLE : Enums.SlotType.STANDARD);
-            slot.setVehicleCategory(i % 5 == 0
+            // EV charging bays are car-sized; other every-5th slots are bikes.
+            slot.setVehicleCategory(i % 5 == 0 && slot.getType() != Enums.SlotType.EV
                     ? Enums.VehicleCategory.TWO_WHEELER : Enums.VehicleCategory.FOUR_WHEELER);
             zone.getSlots().add(slot);
         }

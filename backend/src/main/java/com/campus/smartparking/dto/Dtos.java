@@ -100,6 +100,21 @@ public final class Dtos {
         }
     }
 
+    /**
+     * Smart slot recommendation for the logged-in user, computed from live
+     * slot/charger data and the user's saved vehicle. When {@code available}
+     * is false no suitable slot is free and only {@code reason}/{@code basedOn}
+     * are meaningful. {@code alternatives} holds up to two next-best picks.
+     */
+    public record RecommendationResponse(boolean available, String slotCode, Long zoneId,
+                                         String zoneCode, String zoneName, Enums.SlotType slotType,
+                                         Enums.VehicleCategory vehicleCategory, String distance,
+                                         BigDecimal hourlyRate, long zoneAvailableSlots,
+                                         long zoneTotalSlots, double score, String reason,
+                                         List<String> reasons, String basedOn,
+                                         List<RecommendationResponse> alternatives) {
+    }
+
     public record ChargerResponse(Long id, String code, String zone, String connector, int powerKw,
                                   Enums.ChargerStatus status, BigDecimal pricePerKwh) {
         public static ChargerResponse from(EvCharger charger) {
