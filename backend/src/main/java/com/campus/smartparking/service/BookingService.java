@@ -38,16 +38,19 @@ public class BookingService {
     private final ChargingSessionRepository chargingSessions;
     private final UserRepository users;
     private final NotificationService notificationService;
+    private final AvailabilityEventService availabilityEvents;
 
     public BookingService(BookingRepository bookings, ParkingSlotRepository slots,
                           EvChargerRepository chargers, ChargingSessionRepository chargingSessions,
-                          UserRepository users, NotificationService notificationService) {
+                          UserRepository users, NotificationService notificationService,
+                          AvailabilityEventService availabilityEvents) {
         this.bookings = bookings;
         this.slots = slots;
         this.chargers = chargers;
         this.chargingSessions = chargingSessions;
         this.users = users;
         this.notificationService = notificationService;
+        this.availabilityEvents = availabilityEvents;
     }
 
     @Transactional
@@ -144,6 +147,7 @@ public class BookingService {
         notificationService.notify(user, "Booking confirmed",
                 booking.getBookingCode() + " is confirmed for " + start + ". Show the QR pass at the gate.",
                 "BOOKING");
+        availabilityEvents.publishAfterCommit("BOOKING_CREATED");
         return booking;
     }
 
@@ -167,7 +171,9 @@ public class BookingService {
             booking.getCharger().setStatus(Enums.ChargerStatus.CHARGING);
             chargers.save(booking.getCharger());
         }
-        return bookings.save(booking);
+        Booking saved = bookings.save(booking);
+        availabilityEvents.publishAfterCommit("CHECKED_IN");
+        return saved;
     }
 
     @Transactional
@@ -187,7 +193,9 @@ public class BookingService {
                             + " hour(s). Fine: Rs." + booking.getFineAmount(), "PAYMENT");
         }
         release(booking);
-        return bookings.save(booking);
+        Booking saved = bookings.save(booking);
+        availabilityEvents.publishAfterCommit("CHECKED_OUT");
+        return saved;
     }
 
     @Transactional
@@ -201,7 +209,9 @@ public class BookingService {
         release(booking);
         notificationService.notify(user, "Booking cancelled",
                 booking.getBookingCode() + " was cancelled and released to the waitlist.", "BOOKING");
-        return bookings.save(booking);
+        Booking saved = bookings.save(booking);
+        availabilityEvents.publishAfterCommit("BOOKING_CANCELLED");
+        return saved;
     }
 
     private void release(Booking booking) {

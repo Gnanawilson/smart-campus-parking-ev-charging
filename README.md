@@ -8,6 +8,7 @@ A smart system for campus parking and EV charging, used by **students, staff and
 
 - Registration for new students/staff (unique campus ID + vehicle) and an editable profile page
 - Live parking availability with zone filters (All / Block A / Block B / Library / Hostel, honest available/total counts) and a real-time slot grid
+- **Real-time availability stream** (`GET /api/parking/availability/stream`, Server-Sent Events) — every booking, check-in, check-out or cancel pushes an event after the database commit, so all open windows refresh their slot grid instantly without reloading; polling (10s) is only a fallback while the stream is down, and a slot taken in another window closes your booking sheet with a clear message
 - Parking slot booking with QR pass, check-in/check-out and overstay fines
 - EV charger booking with charging sessions and cost calculation
 - **Park + Charge bundle** — book parking and charging together, with a suggested charging window based on departure time

@@ -204,8 +204,12 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
   const [updatedAt, setUpdatedAt] = useState(new Date());
+  // True while the real-time availability stream (SSE) is connected.
+  const [streamLive, setStreamLive] = useState(false);
   const userRef = useRef(null);
   userRef.current = user;
+  const selectedSlotRef = useRef(null);
+  selectedSlotRef.current = selectedSlot;
 
   const backendLive = mode === 'live' && connected;
   const zone = zones.find((z) => z.id === zoneId) || zones[0];
@@ -256,6 +260,16 @@ export default function App() {
         setZones(mapped);
         setZoneId((prev) => (mapped.some((z) => z.id === prev) ? prev : mapped[0].id));
         setZoneFilter((prev) => (prev === 'ALL' || mapped.some((z) => z.id === prev) ? prev : 'ALL'));
+        // Real-time guard: if the slot being booked was just taken in
+        // another window, close the sheet instead of failing at confirm.
+        const picked = selectedSlotRef.current;
+        if (picked) {
+          const fresh = mapped.flatMap((z) => z.slots).find((slot) => slot.code === picked.code);
+          if (fresh && fresh.status !== 'AVAILABLE') {
+            setSelectedSlot(null);
+            setToast(`Slot ${picked.code} was just taken — pick another free slot`);
+          }
+        }
       }
       if (key === 'chargers' && Array.isArray(value)) setChargers(value.map(mapCharger));
       if (key === 'bookings' && Array.isArray(value)) setBookings(value.map(mapBooking));
@@ -287,12 +301,35 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Live mode: poll the backend every 30 seconds so availability stays fresh.
+  // Live mode, real-time first: the backend pushes an SSE event the moment
+  // any booking / check-in / check-out / cancel changes availability, and
+  // this window refreshes its grid immediately — no reload, no waiting.
+  // Polling stays only as a safety net: every 10 seconds while the stream
+  // is down, every 60 seconds while it is up.
+  useEffect(() => {
+    if (mode !== 'live' || !user) { setStreamLive(false); return undefined; }
+    let debounce = null;
+    const unsubscribe = api.subscribeAvailability(
+      () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(() => refreshLive(userRef.current?.role), 250);
+      },
+      (up) => setStreamLive(up)
+    );
+    return () => { clearTimeout(debounce); unsubscribe(); };
+    // Re-subscribe only when the session itself changes, not on profile edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, user?.campusId, refreshLive]);
+
   useEffect(() => {
     if (mode !== 'live' || !user) return undefined;
-    const timer = setInterval(() => { refreshLive(userRef.current?.role); }, 30000);
+    const timer = setInterval(
+      () => { refreshLive(userRef.current?.role); },
+      streamLive ? 60000 : 10000
+    );
     return () => clearInterval(timer);
-  }, [mode, user, refreshLive]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, user?.campusId, streamLive, refreshLive]);
 
   // Demo mode only: simulate a vehicle arriving/leaving every ~25 seconds.
   useEffect(() => {
@@ -607,7 +644,7 @@ export default function App() {
       </header>
 
       <div className={`mode-banner ${backendLive ? 'live' : mode === 'live' ? 'offline' : 'demo'}`} role="status">
-        {backendLive && <>🟢 <strong>LIVE mode</strong> — real data from the Spring Boot backend · updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</>}
+        {backendLive && <>🟢 <strong>LIVE mode</strong> — real data from the Spring Boot backend · {streamLive ? 'real-time stream connected' : 'refreshing every 10 seconds'} · updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</>}
         {mode === 'live' && !connected && <>🔴 <strong>Backend connection lost</strong> — showing the last live data. Check the backend on :8080; the app reconnects automatically.</>}
         {mode === 'demo' && <>🟡 <strong>DEMO mode</strong> — backend not connected, showing sample data. Start the backend on :8080 and login again for live data.</>}
       </div>
@@ -628,7 +665,7 @@ export default function App() {
         {view === 'parking' && (
           <section>
             <div className="section-head">
-              <div><h1>Live parking availability</h1><p><span className="live-dot" /> {backendLive ? 'Live from backend' : mode === 'demo' ? 'Demo data' : 'Last live data'} · updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {totals.available} of {totals.total} slots free</p></div>
+              <div><h1>Live parking availability</h1><p><span className="live-dot" /> {backendLive ? (streamLive ? 'Real-time from backend — bookings in other windows appear here instantly' : 'Live from backend') : mode === 'demo' ? 'Demo data' : 'Last live data'} · updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · {totals.available} of {totals.total} slots free</p></div>
               <label className="toggle"><input type="checkbox" checked={onlyAvailable} onChange={(e) => setOnlyAvailable(e.target.checked)} /> Available only</label>
             </div>
 

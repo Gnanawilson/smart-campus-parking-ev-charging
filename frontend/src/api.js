@@ -85,6 +85,65 @@ export const api = {
     return request('/api/auth/me', { method: 'PUT', body: JSON.stringify(payload) }, 10000);
   },
   zones() { return request('/api/parking/zones'); },
+
+  /**
+   * Real-time availability stream (Server-Sent Events).
+   *
+   * The browser's built-in EventSource cannot send the JWT Authorization
+   * header, so this reads the same SSE stream with fetch() instead and
+   * parses the `event:` / `data:` blocks itself. It reconnects on its own
+   * if the stream drops, reports connection state through onStatus, and
+   * returns an unsubscribe function. While the stream is down the caller
+   * falls back to polling, so availability never silently goes stale.
+   */
+  subscribeAvailability(onEvent, onStatus) {
+    const controller = new AbortController();
+    const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+    (async () => {
+      while (!controller.signal.aborted) {
+        try {
+          const token = localStorage.getItem('campuspark-token');
+          const response = await fetch(`${API_BASE}/api/parking/availability/stream`, {
+            signal: controller.signal,
+            headers: {
+              Accept: 'text/event-stream',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            }
+          });
+          if (!response.ok || !response.body) throw new Error(`stream ${response.status}`);
+          onStatus(true);
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+            let split = buffer.indexOf('\n\n');
+            while (split >= 0) {
+              const block = buffer.slice(0, split);
+              buffer = buffer.slice(split + 2);
+              let eventName = 'message';
+              const dataLines = [];
+              for (const line of block.split('\n')) {
+                if (line.startsWith('event:')) eventName = line.slice(6).trim();
+                if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+              }
+              if (eventName === 'availability-changed' && dataLines.length) {
+                try { onEvent(JSON.parse(dataLines.join('\n'))); } catch { onEvent({}); }
+              }
+              split = buffer.indexOf('\n\n');
+            }
+          }
+        } catch {
+          if (controller.signal.aborted) return;
+        }
+        onStatus(false);
+        await wait(3000); // brief pause, then reconnect automatically
+      }
+    })();
+    return () => controller.abort();
+  },
   recommendation() { return request('/api/parking/recommendation'); },
   chargers() { return request('/api/chargers'); },
   createBooking(payload) {

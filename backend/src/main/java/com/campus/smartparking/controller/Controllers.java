@@ -5,6 +5,7 @@ import com.campus.smartparking.entity.AppUser;
 import com.campus.smartparking.repository.EvChargerRepository;
 import com.campus.smartparking.repository.ParkingZoneRepository;
 import com.campus.smartparking.service.AdminService;
+import com.campus.smartparking.service.AvailabilityEventService;
 import com.campus.smartparking.service.AuthService;
 import com.campus.smartparking.service.BookingService;
 import com.campus.smartparking.service.CurrentUserService;
@@ -13,6 +14,7 @@ import com.campus.smartparking.service.PaymentService;
 import com.campus.smartparking.service.RecommendationService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +24,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.Map;
@@ -80,12 +83,15 @@ public final class Controllers {
     public static class ParkingController {
         private final ParkingZoneRepository zones;
         private final RecommendationService recommendations;
+        private final AvailabilityEventService availabilityEvents;
         private final CurrentUserService currentUser;
 
         public ParkingController(ParkingZoneRepository zones, RecommendationService recommendations,
+                                 AvailabilityEventService availabilityEvents,
                                  CurrentUserService currentUser) {
             this.zones = zones;
             this.recommendations = recommendations;
+            this.availabilityEvents = availabilityEvents;
             this.currentUser = currentUser;
         }
 
@@ -101,6 +107,18 @@ public final class Controllers {
          * scored from live availability, distance, price, a free charger in
          * the zone, and the user's saved vehicle (fuel + category).
          */
+        /**
+         * Real-time availability stream (Server-Sent Events, JWT required).
+         * The browser keeps this open; every booking / check-in / check-out /
+         * cancel pushes an "availability-changed" event so all open windows
+         * refresh their slot grid immediately, without reloading the page.
+         */
+        @GetMapping(value = "/availability/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+        public SseEmitter availabilityStream() {
+            currentUser.currentUser(); // only logged-in users may watch the grid
+            return availabilityEvents.subscribe();
+        }
+
         @GetMapping("/recommendation")
         public Dtos.RecommendationResponse recommendation() {
             return recommendations.recommend(currentUser.currentUser());
