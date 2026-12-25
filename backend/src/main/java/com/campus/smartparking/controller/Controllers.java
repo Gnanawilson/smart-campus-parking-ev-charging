@@ -8,6 +8,7 @@ import com.campus.smartparking.service.AdminService;
 import com.campus.smartparking.service.AvailabilityEventService;
 import com.campus.smartparking.service.AuthService;
 import com.campus.smartparking.service.BookingService;
+import com.campus.smartparking.service.ChargingService;
 import com.campus.smartparking.service.CurrentUserService;
 import com.campus.smartparking.service.NotificationService;
 import com.campus.smartparking.service.PaymentService;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -183,6 +185,48 @@ public final class Controllers {
         @Transactional
         public Dtos.BookingResponse cancel(@PathVariable("id") Long id) {
             return Dtos.BookingResponse.from(bookingService.cancel(currentUser.currentUser(), id));
+        }
+    }
+
+    /** EV charging sessions: estimate, my sessions, start and stop. */
+    @RestController
+    @RequestMapping("/api/charging")
+    public static class ChargingController {
+        private final ChargingService chargingService;
+        private final CurrentUserService currentUser;
+
+        public ChargingController(ChargingService chargingService, CurrentUserService currentUser) {
+            this.chargingService = chargingService;
+            this.currentUser = currentUser;
+        }
+
+        /** Estimated kWh and cost before booking, e.g. ?chargerCode=EV-A1&minutes=120. */
+        @GetMapping("/estimate")
+        public Dtos.ChargingEstimateResponse estimate(@RequestParam("chargerCode") String chargerCode,
+                                                      @RequestParam("minutes") int minutes) {
+            currentUser.currentUser(); // logged-in users only, like the rest of the API
+            return chargingService.estimate(chargerCode, minutes);
+        }
+
+        @GetMapping("/my")
+        @Transactional(readOnly = true)
+        public List<Dtos.ChargingSessionResponse> mySessions() {
+            return chargingService.mySessions(currentUser.currentUser()).stream()
+                    .map(Dtos.ChargingSessionResponse::from).toList();
+        }
+
+        @PostMapping("/{bookingId}/start")
+        @Transactional
+        public Dtos.ChargingSessionResponse start(@PathVariable("bookingId") Long bookingId) {
+            return Dtos.ChargingSessionResponse.from(
+                    chargingService.start(currentUser.currentUser(), bookingId));
+        }
+
+        @PostMapping("/{bookingId}/stop")
+        @Transactional
+        public Dtos.ChargingSessionResponse stop(@PathVariable("bookingId") Long bookingId) {
+            return Dtos.ChargingSessionResponse.from(
+                    chargingService.stop(currentUser.currentUser(), bookingId));
         }
     }
 

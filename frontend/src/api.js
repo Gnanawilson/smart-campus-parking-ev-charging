@@ -146,6 +146,13 @@ export const api = {
   },
   recommendation() { return request('/api/parking/recommendation'); },
   chargers() { return request('/api/chargers'); },
+  chargingEstimate(chargerCode, minutes) {
+    return request(`/api/charging/estimate?chargerCode=${encodeURIComponent(chargerCode)}&minutes=${minutes}`);
+  },
+  myChargingSessions() { return request('/api/charging/my'); },
+  chargingAction(bookingId, action) {
+    return request(`/api/charging/${bookingId}/${action}`, { method: 'POST' }, 10000);
+  },
   createBooking(payload) {
     return request('/api/bookings', { method: 'POST', body: JSON.stringify(payload) }, 10000);
   },

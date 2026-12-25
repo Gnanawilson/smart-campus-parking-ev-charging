@@ -16,7 +16,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -110,14 +109,11 @@ public class BookingService {
                 + (charger != null ? "-" + charger.getCode() : ""));
 
         if (charger != null) {
-            // Estimate energy: charger power x duration x 0.8 utilisation, capped at 40 kWh.
-            BigDecimal kwh = BigDecimal.valueOf(charger.getPowerKw())
-                    .multiply(BigDecimal.valueOf(request.durationHours()))
-                    .multiply(new BigDecimal("0.8"))
-                    .min(new BigDecimal("40"))
-                    .setScale(2, RoundingMode.HALF_UP);
-            BigDecimal chargingCost = kwh.multiply(charger.getPricePerKwh())
-                    .setScale(2, RoundingMode.HALF_UP);
+            // Estimate energy with the shared ChargingService model
+            // (power x hours x 0.8 utilisation, capped at 40 kWh), so the
+            // estimate, booking amount and final bill all agree.
+            BigDecimal kwh = ChargingService.estimateKwh(charger.getPowerKw(), request.durationHours() * 60L);
+            BigDecimal chargingCost = ChargingService.costFor(kwh, charger.getPricePerKwh());
             amount = amount.add(chargingCost);
             charger.setStatus(Enums.ChargerStatus.BOOKED);
             chargers.save(charger);
@@ -170,6 +166,14 @@ public class BookingService {
         if (booking.getCharger() != null) {
             booking.getCharger().setStatus(Enums.ChargerStatus.CHARGING);
             chargers.save(booking.getCharger());
+            // Check-in at the charger also starts the charging session.
+            chargingSessions.findByBooking(booking).ifPresent(session -> {
+                if (session.getStatus() == Enums.ChargingStatus.SCHEDULED) {
+                    session.setStatus(Enums.ChargingStatus.CHARGING);
+                    session.setStartedAt(booking.getCheckedInAt());
+                    chargingSessions.save(session);
+                }
+            });
         }
         Booking saved = bookings.save(booking);
         availabilityEvents.publishAfterCommit("CHECKED_IN");
@@ -192,6 +196,7 @@ public class BookingService {
                     "You overstayed " + booking.getBookingCode() + " by " + overstayHours
                             + " hour(s). Fine: Rs." + booking.getFineAmount(), "PAYMENT");
         }
+        finishSession(booking, now);
         release(booking);
         Booking saved = bookings.save(booking);
         availabilityEvents.publishAfterCommit("CHECKED_OUT");
@@ -206,12 +211,22 @@ public class BookingService {
             throw ApiException.badRequest("This booking can no longer be cancelled");
         }
         booking.setStatus(Enums.BookingStatus.CANCELLED);
+        finishSession(booking, LocalDateTime.now());
         release(booking);
         notificationService.notify(user, "Booking cancelled",
                 booking.getBookingCode() + " was cancelled and released to the waitlist.", "BOOKING");
         Booking saved = bookings.save(booking);
         availabilityEvents.publishAfterCommit("BOOKING_CANCELLED");
         return saved;
+    }
+
+    /** Bill actual energy (or cancel the estimate) when a booking ends. */
+    private void finishSession(Booking booking, LocalDateTime now) {
+        if (booking.getCharger() == null) return;
+        chargingSessions.findByBooking(booking).ifPresent(session -> {
+            ChargingService.finish(session, booking, now);
+            chargingSessions.save(session);
+        });
     }
 
     private void release(Booking booking) {

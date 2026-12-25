@@ -53,6 +53,8 @@ function mapBooking(b) {
     serverId: b.id,
     id: b.bookingCode,
     type: b.type,
+    slotCode: b.slotCode || null,
+    chargerCode: b.chargerCode || null,
     title: parts.join(' · ') || b.bookingCode,
     date: formatDateTime(b.startTime),
     time: `to ${formatDateTime(b.endTime)}`,
@@ -79,6 +81,17 @@ function relativeTime(value) {
 function mapNotification(n) {
   const tone = n.type === 'PAYMENT' ? 'amber' : n.type === 'BOOKING' ? 'blue' : 'green';
   return { id: n.id, title: n.title, message: n.message, time: relativeTime(n.createdAt), read: n.read, tone };
+}
+
+function mapChargingSession(s) {
+  return {
+    id: s.id, bookingId: s.bookingId, bookingCode: s.bookingCode,
+    chargerCode: s.chargerCode, zoneName: s.zoneName, status: s.status,
+    startedAt: s.startedAt, endedAt: s.endedAt,
+    elapsedMinutes: s.elapsedMinutes || 0,
+    energyKwh: Number(s.energyKwh), cost: Number(s.cost),
+    greenPointsEarned: s.greenPointsEarned || 0
+  };
 }
 
 function mapUser(u) {
@@ -189,6 +202,7 @@ export default function App() {
   const [zones, setZones] = useState(demoZones);
   const [chargers, setChargers] = useState(demoChargers);
   const [bookings, setBookings] = useState(initialBookings);
+  const [chargingSessions, setChargingSessions] = useState([]);
   const [notifications, setNotifications] = useState(initialNotifications);
   const [adminSummary, setAdminSummary] = useState(null);
   const [zoneId, setZoneId] = useState(1);
@@ -241,6 +255,7 @@ export default function App() {
       ['zones', api.zones()],
       ['chargers', api.chargers()],
       ['bookings', api.myBookings()],
+      ['charging', api.myChargingSessions()],
       ['notifications', api.notifications()],
       ['me', api.me()],
       ['recommendation', api.recommendation()]
@@ -273,6 +288,7 @@ export default function App() {
       }
       if (key === 'chargers' && Array.isArray(value)) setChargers(value.map(mapCharger));
       if (key === 'bookings' && Array.isArray(value)) setBookings(value.map(mapBooking));
+      if (key === 'charging' && Array.isArray(value)) setChargingSessions(value.map(mapChargingSession));
       if (key === 'notifications' && Array.isArray(value)) setNotifications(value.map(mapNotification));
       if (key === 'me' && value) setUser((prev) => (prev ? { ...prev, ...mapUser(value) } : prev));
       if (key === 'admin' && value) setAdminSummary(value);
@@ -363,6 +379,7 @@ export default function App() {
       setConnected(true);
       setUser(mapUser(result.user));
       setBookings([]);
+      setChargingSessions([]);
       setNotifications([]);
       setLiveRecommendation(null);
       setZoneFilter('ALL');
@@ -406,6 +423,7 @@ export default function App() {
       setConnected(true);
       setUser(mapUser(result.user));
       setBookings([]);
+      setChargingSessions([]);
       setNotifications([]);
       setLiveRecommendation(null);
       setZoneFilter('ALL');
@@ -469,6 +487,7 @@ export default function App() {
     setZones(demoZones);
     setChargers(demoChargers);
     setBookings(initialBookings);
+    setChargingSessions([]);
     setNotifications(initialNotifications);
     setAdminSummary(null);
     setLiveRecommendation(null);
@@ -547,6 +566,13 @@ export default function App() {
     }));
     if (bundleCharger) {
       setChargers((prev) => prev.map((c) => c.id === bundleCharger.id ? { ...c, status: 'BOOKED' } : c));
+      setChargingSessions((prev) => [{
+        id: `demo-${id}`, bookingId: null, bookingCode: id, chargerCode: bundleCharger.code,
+        zoneName: bookingZone.name, status: 'SCHEDULED', startedAt: null, endedAt: null,
+        elapsedMinutes: 0, energyKwh: chargeKwh, cost: Math.round(chargeKwh * bundleCharger.pricePerKwh),
+        greenPointsEarned: isSolar ? 60 : 25, powerKw: bundleCharger.powerKw,
+        pricePerKwh: bundleCharger.pricePerKwh
+      }, ...prev]);
     }
     setBookings((prev) => [booking, ...prev]);
     notify('Booking confirmed', `${booking.title} is reserved for ${booking.time}. Show the QR pass at the gate.`);
@@ -589,12 +615,58 @@ export default function App() {
       detail: `Est. ${kwh.toFixed(1)} kWh · +${points} Green Points${isSolar ? ' (solar hours)' : ''}`
     };
     setChargers((prev) => prev.map((c) => c.id === selectedCharger.id ? { ...c, status: 'BOOKED' } : c));
+    setChargingSessions((prev) => [{
+      id: `demo-${id}`, bookingId: null, bookingCode: id, chargerCode: selectedCharger.code,
+      zoneName: selectedCharger.zone, status: 'SCHEDULED', startedAt: null, endedAt: null,
+      elapsedMinutes: 0, energyKwh: kwh, cost: amount, greenPointsEarned: points,
+      powerKw: selectedCharger.powerKw, pricePerKwh: selectedCharger.pricePerKwh
+    }, ...prev]);
     setBookings((prev) => [booking, ...prev]);
     setUser((prev) => ({ ...prev, greenPoints: prev.greenPoints + points }));
     notify('Charger booked', `${selectedCharger.code} at ${selectedCharger.zone} is reserved. You will earn ${points} Green Points.`);
     setSelectedCharger(null);
     setView('bookings');
     setToast(`Charger ${selectedCharger.code} booked · ${money(amount)} (demo)`);
+  }
+
+  /**
+   * Start/stop an EV charging session. LIVE: the backend bills the energy
+   * actually delivered and frees the charger. DEMO: same maths on screen
+   * only (power x minutes x 0.8, capped at 40 kWh), clearly a demo.
+   */
+  async function chargingAction(session, action) {
+    if (busy) return;
+    if (mode === 'live' && session.bookingId) {
+      setBusy(true);
+      try {
+        const updated = await api.chargingAction(session.bookingId, action);
+        setToast(action === 'start'
+          ? `Charging started on ${updated.chargerCode} · est. ${Number(updated.energyKwh).toFixed(1)} kWh`
+          : `Charging complete · ${Number(updated.energyKwh).toFixed(2)} kWh · ${money(updated.cost)}`);
+        await refreshLive(user.role);
+      } catch (error) {
+        setToast(error.unreachable ? 'Backend unreachable — session not changed.' : error.message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    const now = new Date();
+    setChargingSessions((prev) => prev.map((s) => {
+      if (s.id !== session.id) return s;
+      if (action === 'start') return { ...s, status: 'CHARGING', startedAt: now.toISOString() };
+      const minutes = Math.max(1, Math.round((now - new Date(s.startedAt)) / 60000));
+      const kwh = Math.min(40, (s.powerKw || 22) * (minutes / 60) * 0.8);
+      return {
+        ...s, status: 'COMPLETED', endedAt: now.toISOString(), elapsedMinutes: minutes,
+        energyKwh: kwh, cost: Math.round(kwh * (s.pricePerKwh || 15))
+      };
+    }));
+    setChargers((prev) => prev.map((c) => c.code === session.chargerCode
+      ? { ...c, status: action === 'start' ? 'CHARGING' : 'AVAILABLE' } : c));
+    setToast(action === 'start'
+      ? `Charging started on ${session.chargerCode} (demo)`
+      : `Charging stopped on ${session.chargerCode} (demo)`);
   }
 
   async function updateBooking(booking, action, status, message) {
@@ -732,6 +804,26 @@ export default function App() {
                   <button className="primary" disabled={charger.status !== 'AVAILABLE'} onClick={() => setSelectedCharger(charger)}>
                     {charger.status === 'AVAILABLE' ? 'Book charger' : charger.status === 'MAINTENANCE' ? 'Under maintenance' : 'Join waitlist'}
                   </button>
+                </article>
+              ))}
+            </div>
+            <div className="section-head"><div><h1>My charging sessions</h1><p>{mode === 'live' ? 'Start charging at the charger, stop when done — you pay only for the kWh delivered' : 'Demo sessions on this screen only'}</p></div></div>
+            {chargingSessions.length === 0 && (
+              <div className="card"><p>No charging sessions yet. Book a charger above, or a Park + Charge bundle from Parking, and it will appear here.</p></div>
+            )}
+            <div className="booking-list">
+              {chargingSessions.map((session) => (
+                <article className="card booking" key={session.id}>
+                  <div className="booking-main">
+                    <div className="charger-head"><strong>{session.chargerCode} · {session.zoneName}</strong><span className={`pill ${session.status.toLowerCase()}`}>{session.status}</span></div>
+                    <p>{session.bookingCode} · {session.status === 'COMPLETED' ? 'Delivered' : 'Estimated'} {session.energyKwh.toFixed(2)} kWh · {money(session.cost)} · +{session.greenPointsEarned} Green Points</p>
+                    {session.status === 'CHARGING' && <p className="muted">Charging for {session.elapsedMinutes} min · stop any time, billing is by kWh actually delivered</p>}
+                    {session.status === 'SCHEDULED' && <p className="muted">Booked — tap Start charging when you plug in</p>}
+                    <div className="actions">
+                      {session.status === 'SCHEDULED' && <button className="primary small" disabled={busy} onClick={() => chargingAction(session, 'start')}>Start charging</button>}
+                      {session.status === 'CHARGING' && <button className="primary small" disabled={busy} onClick={() => chargingAction(session, 'stop')}>Stop charging</button>}
+                    </div>
+                  </div>
                 </article>
               ))}
             </div>

@@ -10,7 +10,7 @@ A smart system for campus parking and EV charging, used by **students, staff and
 - Live parking availability with zone filters (All / Block A / Block B / Library / Hostel, honest available/total counts) and a real-time slot grid
 - **Real-time availability stream** (`GET /api/parking/availability/stream`, Server-Sent Events) — every booking, check-in, check-out or cancel pushes an event after the database commit, so all open windows refresh their slot grid instantly without reloading; polling (10s) is only a fallback while the stream is down, and a slot taken in another window closes your booking sheet with a clear message
 - Parking slot booking with QR pass, check-in/check-out and overstay fines
-- EV charger booking with charging sessions and cost calculation
+- EV charger booking with charging sessions: estimate kWh/cost before booking, start/stop charging, and pay only for the kWh actually delivered (power x hours x 0.8 utilisation, capped at 40 kWh; stopping a Park + Charge bundle frees the charger but keeps the parking slot)
 - **Park + Charge bundle** — book parking and charging together, with a suggested charging window based on departure time
 - **Smart slot recommendation** (`GET /api/parking/recommendation`) — scores every free slot from live data (EV-bay match for the user's saved vehicle, free charger in the zone, distance, zone availability, price), never recommends accessible bays or staff bays to students, and explains the pick in plain words with a score and alternatives
 - No-show auto-release with waitlist, dynamic peak/off-peak pricing
@@ -109,6 +109,10 @@ Green Points stay fixed.
 | GET    | `/api/parking/zones`          | Zones with live slot grid                |
 | GET    | `/api/parking/recommendation` | Smart slot pick for the logged-in user   |
 | GET    | `/api/chargers`               | EV chargers and status                   |
+| GET    | `/api/charging/estimate`      | Estimated kWh + cost for a charger/time  |
+| GET    | `/api/charging/my`            | My charging sessions                     |
+| POST   | `/api/charging/{bookingId}/start` | Start charging (also checks in)      |
+| POST   | `/api/charging/{bookingId}/stop`  | Stop charging, bill actual kWh       |
 | POST   | `/api/bookings`               | Book parking / EV / Park+Charge bundle   |
 | GET    | `/api/bookings/my`            | My bookings                              |
 | POST   | `/api/bookings/{id}/check-in` | QR check-in                              |

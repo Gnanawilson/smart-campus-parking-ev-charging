@@ -3,6 +3,7 @@ package com.campus.smartparking.dto;
 import com.campus.smartparking.entity.AppNotification;
 import com.campus.smartparking.entity.AppUser;
 import com.campus.smartparking.entity.Booking;
+import com.campus.smartparking.entity.ChargingSession;
 import com.campus.smartparking.entity.Enums;
 import com.campus.smartparking.entity.EvCharger;
 import com.campus.smartparking.entity.ParkingSlot;
@@ -145,6 +146,37 @@ public final class Dtos {
                     booking.getCharger() != null ? booking.getCharger().getCode() : null,
                     zoneName, booking.getStartTime(), booking.getEndTime(),
                     booking.getAmount(), booking.getFineAmount(), booking.getQrCode());
+        }
+    }
+
+    /** Pre-booking estimate: kWh and cost for a charger and charging time. */
+    public record ChargingEstimateResponse(String chargerCode, int powerKw, int minutes,
+                                           BigDecimal estimatedKwh, BigDecimal pricePerKwh,
+                                           BigDecimal estimatedCost) {
+    }
+
+    /**
+     * One EV charging session. While SCHEDULED, energyKwh/cost are the
+     * booking estimate; once COMPLETED they are what was actually
+     * delivered and billed. elapsedMinutes is live while CHARGING.
+     */
+    public record ChargingSessionResponse(Long id, Long bookingId, String bookingCode,
+                                          String chargerCode, String zoneName,
+                                          Enums.ChargingStatus status,
+                                          LocalDateTime startedAt, LocalDateTime endedAt,
+                                          long elapsedMinutes, BigDecimal energyKwh,
+                                          BigDecimal cost, int greenPointsEarned) {
+        public static ChargingSessionResponse from(ChargingSession session) {
+            long elapsed = 0;
+            if (session.getStartedAt() != null) {
+                LocalDateTime end = session.getEndedAt() != null ? session.getEndedAt() : LocalDateTime.now();
+                elapsed = Math.max(0, java.time.Duration.between(session.getStartedAt(), end).toMinutes());
+            }
+            return new ChargingSessionResponse(session.getId(), session.getBooking().getId(),
+                    session.getBooking().getBookingCode(), session.getCharger().getCode(),
+                    session.getCharger().getZone().getName(), session.getStatus(),
+                    session.getStartedAt(), session.getEndedAt(), elapsed,
+                    session.getEnergyKwh(), session.getCost(), session.getGreenPointsEarned());
         }
     }
 
