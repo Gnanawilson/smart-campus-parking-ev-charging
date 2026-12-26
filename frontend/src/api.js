@@ -164,6 +164,16 @@ export const api = {
   markAllNotificationsRead() {
     return request('/api/notifications/read-all', { method: 'POST' });
   },
+  reportChargerFault(chargerCode, payload) {
+    return request(`/api/chargers/${encodeURIComponent(chargerCode)}/fault-reports`,
+      { method: 'POST', body: JSON.stringify(payload) }, 10000);
+  },
+  myFaultReports() { return request('/api/chargers/fault-reports/my'); },
+  adminFaultReports() { return request('/api/admin/fault-reports'); },
+  resolveFaultReport(id, note) {
+    return request(`/api/admin/fault-reports/${id}/resolve`,
+      { method: 'POST', body: JSON.stringify({ note }) }, 10000);
+  },
   adminSummary() { return request('/api/admin/summary'); },
   logout() {
     localStorage.removeItem('campuspark-token');

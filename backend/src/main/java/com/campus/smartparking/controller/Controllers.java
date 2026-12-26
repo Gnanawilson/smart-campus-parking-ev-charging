@@ -8,6 +8,7 @@ import com.campus.smartparking.service.AdminService;
 import com.campus.smartparking.service.AvailabilityEventService;
 import com.campus.smartparking.service.AuthService;
 import com.campus.smartparking.service.BookingService;
+import com.campus.smartparking.service.ChargerFaultService;
 import com.campus.smartparking.service.ChargingService;
 import com.campus.smartparking.service.CurrentUserService;
 import com.campus.smartparking.service.NotificationService;
@@ -131,15 +132,37 @@ public final class Controllers {
     @RequestMapping("/api/chargers")
     public static class ChargerController {
         private final EvChargerRepository chargers;
+        private final ChargerFaultService faultService;
+        private final CurrentUserService currentUser;
 
-        public ChargerController(EvChargerRepository chargers) {
+        public ChargerController(EvChargerRepository chargers, ChargerFaultService faultService,
+                                 CurrentUserService currentUser) {
             this.chargers = chargers;
+            this.faultService = faultService;
+            this.currentUser = currentUser;
         }
 
         @GetMapping
         @Transactional(readOnly = true)
         public List<Dtos.ChargerResponse> chargers() {
             return chargers.findAllByOrderByIdAsc().stream().map(Dtos.ChargerResponse::from).toList();
+        }
+
+        /** Report a charger fault; an idle charger goes to MAINTENANCE. */
+        @PostMapping("/{code}/fault-reports")
+        @Transactional
+        public ResponseEntity<Dtos.FaultReportResponse> reportFault(
+                @PathVariable("code") String code,
+                @Valid @RequestBody Dtos.CreateFaultReportRequest request) {
+            return ResponseEntity.status(HttpStatus.CREATED).body(Dtos.FaultReportResponse.from(
+                    faultService.report(currentUser.currentUser(), code, request)));
+        }
+
+        @GetMapping("/fault-reports/my")
+        @Transactional(readOnly = true)
+        public List<Dtos.FaultReportResponse> myFaultReports() {
+            return faultService.myReports(currentUser.currentUser()).stream()
+                    .map(Dtos.FaultReportResponse::from).toList();
         }
     }
 
@@ -285,14 +308,35 @@ public final class Controllers {
     @RequestMapping("/api/admin")
     public static class AdminController {
         private final AdminService adminService;
+        private final ChargerFaultService faultService;
+        private final CurrentUserService currentUser;
 
-        public AdminController(AdminService adminService) {
+        public AdminController(AdminService adminService, ChargerFaultService faultService,
+                               CurrentUserService currentUser) {
             this.adminService = adminService;
+            this.faultService = faultService;
+            this.currentUser = currentUser;
         }
 
         @GetMapping("/summary")
         public Dtos.AdminSummary summary() {
             return adminService.summary();
+        }
+
+        /** All charger fault reports, newest first (ADMIN role only). */
+        @GetMapping("/fault-reports")
+        @Transactional(readOnly = true)
+        public List<Dtos.FaultReportResponse> faultReports() {
+            return faultService.allReports().stream().map(Dtos.FaultReportResponse::from).toList();
+        }
+
+        /** Resolve a fault; last open report frees the charger. */
+        @PostMapping("/fault-reports/{id}/resolve")
+        @Transactional
+        public Dtos.FaultReportResponse resolveFault(@PathVariable("id") Long id,
+                @RequestBody(required = false) Dtos.ResolveFaultReportRequest request) {
+            return Dtos.FaultReportResponse.from(
+                    faultService.resolve(currentUser.currentUser(), id, request));
         }
     }
 }

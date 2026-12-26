@@ -11,6 +11,7 @@ A smart system for campus parking and EV charging, used by **students, staff and
 - **Real-time availability stream** (`GET /api/parking/availability/stream`, Server-Sent Events) — every booking, check-in, check-out or cancel pushes an event after the database commit, so all open windows refresh their slot grid instantly without reloading; polling (10s) is only a fallback while the stream is down, and a slot taken in another window closes your booking sheet with a clear message
 - Parking slot booking with QR pass, check-in/check-out and overstay fines
 - EV charger booking with charging sessions: estimate kWh/cost before booking, start/stop charging, and pay only for the kWh actually delivered (power x hours x 0.8 utilisation, capped at 40 kWh; stopping a Park + Charge bundle frees the charger but keeps the parking slot)
+- **Charger fault reporting** — any user reports a charger fault (type + description) from the EV Charge page; an idle charger immediately goes to MAINTENANCE so nobody books a broken charger, admin is notified, and resolving the last open report in the admin dashboard returns it to AVAILABLE with a notification to the reporter
 - **Park + Charge bundle** — book parking and charging together, with a suggested charging window based on departure time
 - **Smart slot recommendation** (`GET /api/parking/recommendation`) — scores every free slot from live data (EV-bay match for the user's saved vehicle, free charger in the zone, distance, zone availability, price), never recommends accessible bays or staff bays to students, and explains the pick in plain words with a score and alternatives
 - No-show auto-release with waitlist, dynamic peak/off-peak pricing
@@ -109,6 +110,10 @@ Green Points stay fixed.
 | GET    | `/api/parking/zones`          | Zones with live slot grid                |
 | GET    | `/api/parking/recommendation` | Smart slot pick for the logged-in user   |
 | GET    | `/api/chargers`               | EV chargers and status                   |
+| POST   | `/api/chargers/{code}/fault-reports` | Report a charger fault            |
+| GET    | `/api/chargers/fault-reports/my`     | My fault reports                  |
+| GET    | `/api/admin/fault-reports`    | All fault reports (admin)                |
+| POST   | `/api/admin/fault-reports/{id}/resolve` | Resolve fault, free charger (admin) |
 | GET    | `/api/charging/estimate`      | Estimated kWh + cost for a charger/time  |
 | GET    | `/api/charging/my`            | My charging sessions                     |
 | POST   | `/api/charging/{bookingId}/start` | Start charging (also checks in)      |

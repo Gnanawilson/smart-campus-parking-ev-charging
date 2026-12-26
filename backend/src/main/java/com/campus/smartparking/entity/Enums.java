@@ -36,4 +36,8 @@ public final class Enums {
     public enum FuelType {PETROL, DIESEL, EV, HYBRID}
 
     public enum VehicleCategory {TWO_WHEELER, FOUR_WHEELER}
+
+    public enum FaultType {NOT_CHARGING, CONNECTOR_DAMAGE, DISPLAY_ERROR, PAYMENT_ISSUE, OTHER}
+
+    public enum FaultStatus {OPEN, RESOLVED}
 }

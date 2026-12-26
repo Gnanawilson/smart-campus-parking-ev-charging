@@ -3,6 +3,7 @@ package com.campus.smartparking.dto;
 import com.campus.smartparking.entity.AppNotification;
 import com.campus.smartparking.entity.AppUser;
 import com.campus.smartparking.entity.Booking;
+import com.campus.smartparking.entity.ChargerFaultReport;
 import com.campus.smartparking.entity.ChargingSession;
 import com.campus.smartparking.entity.Enums;
 import com.campus.smartparking.entity.EvCharger;
@@ -177,6 +178,32 @@ public final class Dtos {
                     session.getCharger().getZone().getName(), session.getStatus(),
                     session.getStartedAt(), session.getEndedAt(), elapsed,
                     session.getEnergyKwh(), session.getCost(), session.getGreenPointsEarned());
+        }
+    }
+
+    public record CreateFaultReportRequest(
+            @NotNull Enums.FaultType faultType,
+            @NotBlank(message = "Describe the fault") @Size(max = 500) String description) {
+    }
+
+    public record ResolveFaultReportRequest(@Size(max = 500) String note) {
+    }
+
+    public record FaultReportResponse(Long id, String chargerCode, String zoneName,
+                                      Enums.ChargerStatus chargerStatus,
+                                      String reportedByCampusId, String reportedByName,
+                                      Enums.FaultType faultType, String description,
+                                      Enums.FaultStatus status, LocalDateTime createdAt,
+                                      LocalDateTime resolvedAt, String resolvedByCampusId,
+                                      String resolutionNote) {
+        public static FaultReportResponse from(ChargerFaultReport r) {
+            return new FaultReportResponse(r.getId(), r.getCharger().getCode(),
+                    r.getCharger().getZone().getName(), r.getCharger().getStatus(),
+                    r.getReportedBy().getCampusId(), r.getReportedBy().getFullName(),
+                    r.getFaultType(), r.getDescription(), r.getStatus(), r.getCreatedAt(),
+                    r.getResolvedAt(),
+                    r.getResolvedBy() != null ? r.getResolvedBy().getCampusId() : null,
+                    r.getResolutionNote());
         }
     }
 

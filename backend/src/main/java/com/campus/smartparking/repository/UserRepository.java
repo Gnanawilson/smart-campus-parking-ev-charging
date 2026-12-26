@@ -7,4 +7,5 @@ import java.util.Optional;
 public interface UserRepository extends JpaRepository<AppUser, Long> {
     Optional<AppUser> findByCampusIdIgnoreCase(String campusId);
     boolean existsByCampusIdIgnoreCase(String campusId);
+    java.util.List<AppUser> findByRole(com.campus.smartparking.entity.Enums.Role role);
 }

@@ -94,6 +94,12 @@ function mapChargingSession(s) {
   };
 }
 
+const FAULT_TYPES = [
+  ['NOT_CHARGING', 'Not charging'], ['CONNECTOR_DAMAGE', 'Connector / cable damage'],
+  ['DISPLAY_ERROR', 'Display error'], ['PAYMENT_ISSUE', 'Payment issue'], ['OTHER', 'Other']
+];
+const faultLabel = (type) => (FAULT_TYPES.find(([v]) => v === type) || [type, type])[1];
+
 function mapUser(u) {
   return {
     campusId: u.campusId, name: u.fullName, role: u.role,
@@ -205,6 +211,11 @@ export default function App() {
   const [chargingSessions, setChargingSessions] = useState([]);
   const [notifications, setNotifications] = useState(initialNotifications);
   const [adminSummary, setAdminSummary] = useState(null);
+  const [faultReports, setFaultReports] = useState([]);
+  const [adminFaultReports, setAdminFaultReports] = useState([]);
+  const [faultCharger, setFaultCharger] = useState(null);
+  const [faultType, setFaultType] = useState('NOT_CHARGING');
+  const [faultDescription, setFaultDescription] = useState('');
   const [zoneId, setZoneId] = useState(1);
   const [zoneFilter, setZoneFilter] = useState('ALL');
   const [liveRecommendation, setLiveRecommendation] = useState(null);
@@ -258,9 +269,10 @@ export default function App() {
       ['charging', api.myChargingSessions()],
       ['notifications', api.notifications()],
       ['me', api.me()],
-      ['recommendation', api.recommendation()]
+      ['recommendation', api.recommendation()],
+      ['faults', api.myFaultReports()]
     ];
-    if (role === 'ADMIN') jobs.push(['admin', api.adminSummary()]);
+    if (role === 'ADMIN') jobs.push(['admin', api.adminSummary()], ['adminFaults', api.adminFaultReports()]);
     const results = await Promise.allSettled(jobs.map(([, p]) => p));
     let anyUnreachable = false;
     results.forEach((result, i) => {
@@ -293,6 +305,8 @@ export default function App() {
       if (key === 'me' && value) setUser((prev) => (prev ? { ...prev, ...mapUser(value) } : prev));
       if (key === 'admin' && value) setAdminSummary(value);
       if (key === 'recommendation' && value) setLiveRecommendation(value);
+      if (key === 'faults' && Array.isArray(value)) setFaultReports(value);
+      if (key === 'adminFaults' && Array.isArray(value)) setAdminFaultReports(value);
     });
     setConnected(!anyUnreachable);
     if (!anyUnreachable) setUpdatedAt(new Date());
@@ -382,6 +396,8 @@ export default function App() {
       setChargingSessions([]);
       setNotifications([]);
       setLiveRecommendation(null);
+      setFaultReports([]);
+      setAdminFaultReports([]);
       setZoneFilter('ALL');
       setSelectedSlot(null);
       setView(result.user.role === 'ADMIN' ? 'admin' : 'home');
@@ -426,6 +442,8 @@ export default function App() {
       setChargingSessions([]);
       setNotifications([]);
       setLiveRecommendation(null);
+      setFaultReports([]);
+      setAdminFaultReports([]);
       setZoneFilter('ALL');
       setSelectedSlot(null);
       setView('profile');
@@ -490,6 +508,8 @@ export default function App() {
     setChargingSessions([]);
     setNotifications(initialNotifications);
     setAdminSummary(null);
+    setFaultReports([]);
+    setAdminFaultReports([]);
     setLiveRecommendation(null);
     setZoneFilter('ALL');
     setSelectedSlot(null);
@@ -669,6 +689,68 @@ export default function App() {
       : `Charging stopped on ${session.chargerCode} (demo)`);
   }
 
+  /**
+   * Report a charger fault. LIVE: backend marks an idle charger
+   * MAINTENANCE and notifies admin. DEMO: same change on screen only.
+   */
+  async function submitFaultReport() {
+    if (!faultCharger || busy) return;
+    if (!faultDescription.trim()) { setToast('Describe the fault in one line'); return; }
+    if (mode === 'live') {
+      setBusy(true);
+      try {
+        const created = await api.reportChargerFault(faultCharger.code,
+          { faultType, description: faultDescription.trim() });
+        setToast(`Fault reported for ${created.chargerCode} · charger is now ${created.chargerStatus}`);
+        setFaultCharger(null); setFaultDescription('');
+        await refreshLive(user.role);
+      } catch (error) {
+        setToast(error.unreachable ? 'Backend unreachable — fault NOT reported.' : error.message);
+      } finally { setBusy(false); }
+      return;
+    }
+    const report = {
+      id: `demo-${Date.now()}`, chargerCode: faultCharger.code, zoneName: faultCharger.zone,
+      chargerStatus: 'MAINTENANCE', reportedByCampusId: user.campusId,
+      faultType, description: faultDescription.trim(), status: 'OPEN',
+      createdAt: new Date().toISOString()
+    };
+    setFaultReports((prev) => [report, ...prev]);
+    setAdminFaultReports((prev) => [report, ...prev]);
+    setChargers((prev) => prev.map((c) => c.code === faultCharger.code && c.status === 'AVAILABLE'
+      ? { ...c, status: 'MAINTENANCE' } : c));
+    notify('Fault report received', `${faultCharger.code} fault reported (demo). Admin will check it.`, 'amber');
+    setToast(`Fault reported for ${faultCharger.code} (demo)`);
+    setFaultCharger(null); setFaultDescription('');
+  }
+
+  /** Admin resolves a fault; last open report frees the charger. */
+  async function resolveFault(report) {
+    if (busy) return;
+    if (mode === 'live') {
+      setBusy(true);
+      try {
+        const resolved = await api.resolveFaultReport(report.id, 'Maintenance completed');
+        setToast(`${resolved.chargerCode} fault resolved · charger is now ${resolved.chargerStatus}`);
+        await refreshLive(user.role);
+      } catch (error) {
+        setToast(error.unreachable ? 'Backend unreachable — not resolved.' : error.message);
+      } finally { setBusy(false); }
+      return;
+    }
+    const stillOpen = adminFaultReports.some((r) => r.id !== report.id
+      && r.chargerCode === report.chargerCode && r.status === 'OPEN');
+    const done = (r) => r.id === report.id
+      ? { ...r, status: 'RESOLVED', resolutionNote: 'Maintenance completed (demo)' } : r;
+    setAdminFaultReports((prev) => prev.map(done));
+    setFaultReports((prev) => prev.map(done));
+    if (!stillOpen) {
+      setChargers((prev) => prev.map((c) => c.code === report.chargerCode && c.status === 'MAINTENANCE'
+        ? { ...c, status: 'AVAILABLE' } : c));
+    }
+    setToast(`${report.chargerCode} fault resolved (demo)`);
+  }
+
   async function updateBooking(booking, action, status, message) {
     if (mode === 'live' && booking.serverId) {
       setBusy(true);
@@ -801,9 +883,51 @@ export default function App() {
                     <small>{charger.battery}% charged · about {charger.minutesLeft} min left</small></>
                   ) : <small>Charging in progress</small>)}
                   {charger.status === 'MAINTENANCE' && <small>Fault reported · technician assigned</small>}
-                  <button className="primary" disabled={charger.status !== 'AVAILABLE'} onClick={() => setSelectedCharger(charger)}>
-                    {charger.status === 'AVAILABLE' ? 'Book charger' : charger.status === 'MAINTENANCE' ? 'Under maintenance' : 'Join waitlist'}
-                  </button>
+                  <div className="actions">
+                    <button className="primary" disabled={charger.status !== 'AVAILABLE'} onClick={() => setSelectedCharger(charger)}>
+                      {charger.status === 'AVAILABLE' ? 'Book charger' : charger.status === 'MAINTENANCE' ? 'Under maintenance' : 'Join waitlist'}
+                    </button>
+                    <button className="ghost" onClick={() => { setFaultCharger(charger); setFaultDescription(''); }}>
+                      Report fault
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+            {faultCharger && (
+              <div className="card sheet">
+                <h2>Report fault · {faultCharger.code} · {faultCharger.zone}</h2>
+                <p className="muted">An idle charger goes under maintenance immediately, so nobody books a broken charger. Admin is notified.</p>
+                <div className="form-grid">
+                  <label>Fault type
+                    <select value={faultType} onChange={(e) => setFaultType(e.target.value)}>
+                      {FAULT_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label>What happened?
+                    <input value={faultDescription} maxLength={500}
+                      onChange={(e) => setFaultDescription(e.target.value)}
+                      placeholder="e.g. Plugged in, charging not starting" />
+                  </label>
+                </div>
+                <div className="actions">
+                  <button className="primary" disabled={busy} onClick={submitFaultReport}>Send fault report</button>
+                  <button className="ghost" onClick={() => setFaultCharger(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
+            <div className="section-head"><div><h1>My fault reports</h1><p>{mode === 'live' ? 'Saved in the backend · admin resolves and you get a notification' : 'Demo reports on this screen only'}</p></div></div>
+            {faultReports.length === 0 && (
+              <div className="card"><p>No fault reports yet. If a charger is not working, tap Report fault on it above.</p></div>
+            )}
+            <div className="booking-list">
+              {faultReports.map((report) => (
+                <article className="card booking" key={report.id}>
+                  <div className="booking-main">
+                    <div className="charger-head"><strong>{report.chargerCode} · {report.zoneName}</strong><span className={`pill ${report.status.toLowerCase()}`}>{report.status}</span></div>
+                    <p>{faultLabel(report.faultType)} · {report.description}</p>
+                    <p className="muted">Reported {formatDateTime(report.createdAt)}{report.status === 'RESOLVED' ? ` · ${report.resolutionNote || 'Resolved'}` : ' · waiting for admin'}</p>
+                  </div>
                 </article>
               ))}
             </div>
@@ -885,7 +1009,7 @@ export default function App() {
         )}
 
         {view === 'admin' && user.role === 'ADMIN' && (
-          <Admin zones={zones} chargers={chargers} totals={totals} summary={mode === 'live' ? adminSummary : null} />
+          <Admin zones={zones} chargers={chargers} totals={totals} summary={mode === 'live' ? adminSummary : null} faultReports={adminFaultReports} busy={busy} onResolveFault={resolveFault} />
         )}
       </main>
 
@@ -1394,7 +1518,7 @@ function BookingSheet({ title, date, setDate, startTime, setStartTime, duration,
   );
 }
 
-function Admin({ zones, chargers, totals, summary }) {
+function Admin({ zones, chargers, totals, summary, faultReports = [], busy, onResolveFault }) {
   const occupancy = totals.total ? Math.round(((totals.total - totals.available) / totals.total) * 100) : 0;
   const live = Boolean(summary);
   const peakHours = live
@@ -1440,6 +1564,28 @@ function Admin({ zones, chargers, totals, summary }) {
             )}
           <p className="muted">Peak is 9–10 AM. Dynamic pricing is active for Block A and Block B during 9–11 AM.</p>
         </div>
+      </div>
+      <div className="card">
+        <h2>Charger fault reports ({faultReports.filter((r) => r.status === 'OPEN').length} open)</h2>
+        {faultReports.length === 0 && <p className="muted">No fault reports yet. Students and staff report faults from the EV Charge page.</p>}
+        {faultReports.map((report) => (
+          <div key={report.id} className="admin-zone">
+            <div className="charger-head">
+              <span><strong>{report.chargerCode}</strong> · {report.zoneName} · {faultLabel(report.faultType)}</span>
+              <span className={`pill ${report.status.toLowerCase()}`}>{report.status}</span>
+            </div>
+            <p>{report.description}</p>
+            <small>Reported by {report.reportedByCampusId} · {formatDateTime(report.createdAt)}
+              {report.status === 'RESOLVED' ? ` · ${report.resolutionNote || 'Resolved'}` : ''}</small>
+            {report.status === 'OPEN' && (
+              <div className="actions">
+                <button className="primary small" disabled={busy} onClick={() => onResolveFault(report)}>
+                  Mark resolved · charger available
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
       </div>
       <div className="card">
         <h2>Charger status</h2>

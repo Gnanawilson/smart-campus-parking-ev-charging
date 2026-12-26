@@ -143,6 +143,24 @@ CREATE TABLE IF NOT EXISTS notifications (
     CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users (id)
 ) ENGINE = InnoDB;
 
+CREATE TABLE IF NOT EXISTS charger_fault_reports (
+    id              BIGINT       NOT NULL AUTO_INCREMENT,
+    charger_id      BIGINT       NOT NULL,
+    reported_by_id  BIGINT       NOT NULL,
+    fault_type      VARCHAR(30)  NOT NULL, -- NOT_CHARGING / CONNECTOR_DAMAGE / DISPLAY_ERROR / PAYMENT_ISSUE / OTHER
+    description     VARCHAR(500) NOT NULL,
+    status          VARCHAR(20)  NOT NULL, -- OPEN / RESOLVED
+    created_at      DATETIME(6)  NOT NULL,
+    resolved_at     DATETIME(6)  NULL,
+    resolved_by_id  BIGINT       NULL,
+    resolution_note VARCHAR(500) NULL,
+    PRIMARY KEY (id),
+    KEY idx_fault_charger_status (charger_id, status),
+    CONSTRAINT fk_fault_charger     FOREIGN KEY (charger_id)     REFERENCES ev_chargers (id),
+    CONSTRAINT fk_fault_reported_by FOREIGN KEY (reported_by_id) REFERENCES users (id),
+    CONSTRAINT fk_fault_resolved_by FOREIGN KEY (resolved_by_id) REFERENCES users (id)
+) ENGINE = InnoDB;
+
 -- ---------------------------------------------------------------------------
 -- Seed data (the backend SeedDataLoader inserts the same demo data, including
 -- BCrypt-hashed demo users, on first start when app.seed.enabled=true).
