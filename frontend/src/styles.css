@@ -99,7 +99,7 @@ main { padding-top: 22px; }
 .pill.available, .pill.confirmed, .pill.active, .pill.completed { background: var(--green-100); color: var(--green-700); }
 .pill.booked, .pill.charging { background: var(--amber-bg); color: var(--amber); }
 .pill.maintenance, .pill.cancelled, .pill.open { background: #fde8e5; color: var(--red); }
-.pill.resolved { background: var(--green-100); color: var(--green-700); }
+.pill.resolved, .pill.success { background: var(--green-100); color: var(--green-700); }
 .progress { height: 9px; background: #e5efe8; border-radius: 999px; overflow: hidden; margin: 8px 0 4px; }
 .progress span { display: block; height: 100%; background: linear-gradient(90deg, var(--green-500), #37d67a); border-radius: inherit; }
 

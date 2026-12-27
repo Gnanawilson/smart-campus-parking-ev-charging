@@ -15,7 +15,8 @@ A smart system for campus parking and EV charging, used by **students, staff and
 - **Park + Charge bundle** — book parking and charging together, with a suggested charging window based on departure time
 - **Smart slot recommendation** (`GET /api/parking/recommendation`) — scores every free slot from live data (EV-bay match for the user's saved vehicle, free charger in the zone, distance, zone availability, price), never recommends accessible bays or staff bays to students, and explains the pick in plain words with a score and alternatives
 - No-show auto-release with waitlist, dynamic peak/off-peak pricing
-- Payments, notifications, and an admin dashboard with analytics
+- **Payments + receipts** — pay for a booking from My Bookings with a simulated campus wallet / UPI / card / Razorpay test method; the backend charges booking amount + any overstay fine, rejects a second payment for the same booking (409, no double charge) and cancelled/no-show bookings, saves the receipt with a transaction ID, and My Bookings shows PAID status plus full payment history
+- Notifications, and an admin dashboard with analytics
 - Green Points for off-peak/solar-hour charging, plus availability prediction
 
 ## Tech stack
@@ -123,7 +124,8 @@ Green Points stay fixed.
 | POST   | `/api/bookings/{id}/check-in` | QR check-in                              |
 | POST   | `/api/bookings/{id}/check-out`| Check-out (overstay fine if late)        |
 | POST   | `/api/bookings/{id}/cancel`   | Cancel and release the slot              |
-| POST   | `/api/payments`               | Pay for a booking (simulated gateway)    |
+| POST   | `/api/payments`               | Pay amount + fine (simulated; 409 if already paid) |
+| GET    | `/api/payments/my`            | My payment receipts / history            |
 | GET    | `/api/notifications/my`       | My notifications                         |
 | GET    | `/api/admin/summary`          | Admin analytics (admin role only)        |
 

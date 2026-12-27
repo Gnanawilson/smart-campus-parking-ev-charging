@@ -82,6 +82,13 @@ export const initialBookings = [
   }
 ];
 
+export const initialPayments = [
+  {
+    id: 'demo-pay-1', bookingId: null, bookingCode: 'BKG-1037', amount: 216, fineAmount: 0,
+    method: 'WALLET', status: 'SUCCESS', transactionId: 'TXN-DEMO1037', paidAt: 'Yesterday'
+  }
+];
+
 export const initialNotifications = [
   { id: 1, title: 'Charging almost complete', message: 'EV-A2 will finish in about 18 minutes. Please move your vehicle after charging.', time: '10 min ago', read: false, tone: 'green' },
   { id: 2, title: 'Peak pricing from 9 AM', message: 'Block A and Block B parking is ₹30/hr during the 9–11 AM peak. Library stays at ₹25/hr.', time: '1 hr ago', read: false, tone: 'amber' },

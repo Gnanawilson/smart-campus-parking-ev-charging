@@ -210,11 +210,14 @@ public final class Dtos {
     public record CreatePaymentRequest(@NotNull Long bookingId, @NotBlank String method) {
     }
 
-    public record PaymentResponse(Long id, Long bookingId, BigDecimal amount, String method,
-                                  Enums.PaymentStatus status, String transactionId, LocalDateTime paidAt) {
+    public record PaymentResponse(Long id, Long bookingId, String bookingCode, BigDecimal amount,
+                                  BigDecimal fineAmount, String method, Enums.PaymentStatus status,
+                                  String transactionId, LocalDateTime paidAt) {
         public static PaymentResponse from(Payment payment) {
-            return new PaymentResponse(payment.getId(), payment.getBooking().getId(), payment.getAmount(),
-                    payment.getMethod(), payment.getStatus(), payment.getTransactionId(), payment.getPaidAt());
+            Booking booking = payment.getBooking();
+            return new PaymentResponse(payment.getId(), booking.getId(), booking.getBookingCode(),
+                    payment.getAmount(), booking.getFineAmount(), payment.getMethod(),
+                    payment.getStatus(), payment.getTransactionId(), payment.getPaidAt());
         }
     }
 

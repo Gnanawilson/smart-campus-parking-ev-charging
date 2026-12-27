@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api.js';
 import {
   adminStats, demoChargers, demoUsers, demoZones,
-  initialBookings, initialNotifications, leaderboard
+  initialBookings, initialNotifications, initialPayments, leaderboard
 } from './demoData.js';
 
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
@@ -60,6 +60,8 @@ function mapBooking(b) {
     time: `to ${formatDateTime(b.endTime)}`,
     status: b.status,
     amount: Number(b.amount),
+    fineAmount: Number(b.fineAmount || 0),
+    totalDue: Number(b.amount) + Number(b.fineAmount || 0),
     qr: b.qrCode,
     detail: Number(b.fineAmount) > 0
       ? `Overstay fine ${money(b.fineAmount)} added`
@@ -93,6 +95,22 @@ function mapChargingSession(s) {
     greenPointsEarned: s.greenPointsEarned || 0
   };
 }
+
+function mapPayment(p) {
+  return {
+    id: p.id, bookingId: p.bookingId, bookingCode: p.bookingCode,
+    amount: Number(p.amount), fineAmount: Number(p.fineAmount || 0),
+    method: p.method, status: p.status, transactionId: p.transactionId,
+    paidAt: formatDateTime(p.paidAt)
+  };
+}
+
+const PAYMENT_METHODS = [
+  ['WALLET', 'Campus wallet (simulated)'], ['UPI', 'UPI (simulated)'],
+  ['CARD', 'Card (simulated)'], ['RAZORPAY_TEST', 'Razorpay test mode']
+];
+const paymentMethodLabel = (method) =>
+  (PAYMENT_METHODS.find(([v]) => v === method) || [method, method])[1];
 
 const FAULT_TYPES = [
   ['NOT_CHARGING', 'Not charging'], ['CONNECTOR_DAMAGE', 'Connector / cable damage'],
@@ -209,6 +227,9 @@ export default function App() {
   const [chargers, setChargers] = useState(demoChargers);
   const [bookings, setBookings] = useState(initialBookings);
   const [chargingSessions, setChargingSessions] = useState([]);
+  const [payments, setPayments] = useState(initialPayments);
+  const [payTarget, setPayTarget] = useState(null);
+  const [payMethod, setPayMethod] = useState('WALLET');
   const [notifications, setNotifications] = useState(initialNotifications);
   const [adminSummary, setAdminSummary] = useState(null);
   const [faultReports, setFaultReports] = useState([]);
@@ -267,6 +288,7 @@ export default function App() {
       ['chargers', api.chargers()],
       ['bookings', api.myBookings()],
       ['charging', api.myChargingSessions()],
+      ['payments', api.myPayments()],
       ['notifications', api.notifications()],
       ['me', api.me()],
       ['recommendation', api.recommendation()],
@@ -301,6 +323,7 @@ export default function App() {
       if (key === 'chargers' && Array.isArray(value)) setChargers(value.map(mapCharger));
       if (key === 'bookings' && Array.isArray(value)) setBookings(value.map(mapBooking));
       if (key === 'charging' && Array.isArray(value)) setChargingSessions(value.map(mapChargingSession));
+      if (key === 'payments' && Array.isArray(value)) setPayments(value.map(mapPayment));
       if (key === 'notifications' && Array.isArray(value)) setNotifications(value.map(mapNotification));
       if (key === 'me' && value) setUser((prev) => (prev ? { ...prev, ...mapUser(value) } : prev));
       if (key === 'admin' && value) setAdminSummary(value);
@@ -751,6 +774,46 @@ export default function App() {
     setToast(`${report.chargerCode} fault resolved (demo)`);
   }
 
+  /**
+   * Pay for a booking (simulated wallet/UPI/card — no real money moves).
+   * LIVE: the backend charges amount + overstay fine, rejects a second
+   * payment for the same booking with 409, and saves the receipt.
+   * DEMO: same flow on screen only; wallet payments check the balance.
+   */
+  async function payBooking() {
+    if (!payTarget || busy) return;
+    const booking = payTarget;
+    const due = booking.totalDue ?? booking.amount;
+    if (mode === 'live' && booking.serverId) {
+      setBusy(true);
+      try {
+        const paid = await api.payBooking(booking.serverId, payMethod);
+        setPayTarget(null);
+        setToast(`Paid ${money(paid.amount)} for ${paid.bookingCode} · ${paid.transactionId}`);
+        await refreshLive(user.role);
+      } catch (error) {
+        setToast(error.unreachable ? 'Backend unreachable — payment NOT saved.' : error.message);
+        if (!error.unreachable) { setPayTarget(null); await refreshLive(user.role); }
+      } finally { setBusy(false); }
+      return;
+    }
+    if (payMethod === 'WALLET' && user.wallet < due) {
+      setToast(`Wallet balance ${money(user.wallet)} is less than ${money(due)} — pick UPI or card (demo)`);
+      return;
+    }
+    const payment = {
+      id: `demo-pay-${Date.now()}`, bookingId: null, bookingCode: booking.id,
+      amount: due, fineAmount: booking.fineAmount || 0, method: payMethod,
+      status: 'SUCCESS', transactionId: `TXN-DEMO${Math.floor(1000 + Math.random() * 9000)}`,
+      paidAt: 'Just now'
+    };
+    setPayments((prev) => [payment, ...prev]);
+    if (payMethod === 'WALLET') setUser((prev) => ({ ...prev, wallet: prev.wallet - due }));
+    notify('Payment successful', `${money(due)} paid for ${booking.id} via ${paymentMethodLabel(payMethod)} (demo).`, 'amber');
+    setPayTarget(null);
+    setToast(`Paid ${money(due)} for ${booking.id} (demo) · ${payment.transactionId}`);
+  }
+
   async function updateBooking(booking, action, status, message) {
     if (mode === 'live' && booking.serverId) {
       setBusy(true);
@@ -966,8 +1029,33 @@ export default function App() {
           <section>
             <div className="section-head"><div><h1>My bookings</h1><p>{mode === 'live' ? 'Saved in the backend database · show the QR pass at the gate' : `Wallet balance ${money(user.wallet)} · show the QR pass at the gate`}</p></div></div>
             {bookings.length === 0 && <div className="card"><p>No bookings yet. Book a parking slot or an EV charger to see it here.</p></div>}
+            {payTarget && (
+              <div className="card sheet">
+                <h2>Pay for {payTarget.id}</h2>
+                <p className="muted">{payTarget.title} · booking {money(payTarget.amount)}
+                  {(payTarget.fineAmount || 0) > 0 ? ` + overstay fine ${money(payTarget.fineAmount)}` : ''}
+                  {' '}= <strong>{money(payTarget.totalDue ?? payTarget.amount)}</strong>.
+                  Simulated payment — no real money moves{mode === 'demo' && payMethod === 'WALLET' ? ` · wallet balance ${money(user.wallet)}` : ''}.</p>
+                <div className="form-grid">
+                  <label>Payment method
+                    <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
+                      {PAYMENT_METHODS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div className="actions">
+                  <button className="primary" disabled={busy} onClick={payBooking}>
+                    {busy ? 'Paying…' : `Pay ${money(payTarget.totalDue ?? payTarget.amount)}`}
+                  </button>
+                  <button className="ghost" disabled={busy} onClick={() => setPayTarget(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
             <div className="booking-list">
-              {bookings.map((booking) => (
+              {bookings.map((booking) => {
+                const receipt = payments.find((p) => p.status === 'SUCCESS'
+                  && (booking.serverId ? p.bookingId === booking.serverId : p.bookingCode === booking.id));
+                return (
                 <article className="card booking" key={booking.id}>
                   <QrPass value={booking.qr} />
                   <div className="booking-main">
@@ -975,10 +1063,28 @@ export default function App() {
                     <p>{booking.id} · {booking.date} · {booking.time} · {money(booking.amount)}</p>
                     {booking.detail && <p className="muted">{booking.detail}</p>}
                     <div className="actions">
+                      {receipt
+                        ? <span className="pill success">PAID · {receipt.transactionId}</span>
+                        : ['CONFIRMED', 'ACTIVE', 'COMPLETED'].includes(booking.status)
+                          && <button className="primary small" disabled={busy} onClick={() => { setPayTarget(booking); setPayMethod('WALLET'); }}>Pay {money(booking.totalDue ?? booking.amount)}</button>}
                       {booking.status === 'CONFIRMED' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-in', 'ACTIVE', `Checked in for ${booking.title}.`)}>Check in</button>}
                       {booking.status === 'ACTIVE' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-out', 'COMPLETED', `Checked out of ${booking.title}. Receipt sent.`)}>Check out</button>}
                       {['CONFIRMED', 'ACTIVE'].includes(booking.status) && <button className="ghost small" disabled={busy} onClick={() => updateBooking(booking, 'cancel', 'CANCELLED', `${booking.title} cancelled and released to the waitlist.`)}>Cancel</button>}
                     </div>
+                  </div>
+                </article>
+                );
+              })}
+            </div>
+            <div className="section-head"><div><h1>Payment history</h1><p>{mode === 'live' ? 'Receipts saved in the backend database' : 'Demo receipts on this screen only'} · simulated payments, no real money</p></div></div>
+            {payments.length === 0 && <div className="card"><p>No payments yet. Pay for a booking above and the receipt will appear here.</p></div>}
+            <div className="booking-list">
+              {payments.map((payment) => (
+                <article className="card booking" key={payment.id}>
+                  <div className="booking-main">
+                    <div className="charger-head"><strong>{money(payment.amount)} · {payment.bookingCode}</strong><span className={`pill ${payment.status.toLowerCase()}`}>{payment.status}</span></div>
+                    <p>{paymentMethodLabel(payment.method)} · {payment.transactionId} · {payment.paidAt}
+                      {payment.fineAmount > 0 ? ` · includes ${money(payment.fineAmount)} overstay fine` : ''}</p>
                   </div>
                 </article>
               ))}

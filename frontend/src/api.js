@@ -160,6 +160,12 @@ export const api = {
   bookingAction(serverId, action) {
     return request(`/api/bookings/${serverId}/${action}`, { method: 'POST' }, 10000);
   },
+  payBooking(bookingId, method) {
+    return request('/api/payments', {
+      method: 'POST', body: JSON.stringify({ bookingId, method })
+    }, 10000);
+  },
+  myPayments() { return request('/api/payments/my'); },
   notifications() { return request('/api/notifications/my'); },
   markAllNotificationsRead() {
     return request('/api/notifications/read-all', { method: 'POST' });
