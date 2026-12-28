@@ -12,6 +12,7 @@ import java.util.Optional;
 
 public interface BookingRepository extends JpaRepository<Booking, Long> {
     List<Booking> findByUserOrderByCreatedAtDesc(AppUser user);
+    List<Booking> findByStatus(com.campus.smartparking.entity.Enums.BookingStatus status);
     Optional<Booking> findByBookingCodeIgnoreCase(String bookingCode);
     long countByCreatedAtAfter(LocalDateTime since);
 

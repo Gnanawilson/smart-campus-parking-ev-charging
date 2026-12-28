@@ -7,6 +7,7 @@ A smart system for campus parking and EV charging, used by **students, staff and
 ## Features
 
 - Registration for new students/staff (unique campus ID + vehicle) and an editable profile page
+- **Visual campus slot map** — Block A, Block B, Library and Hostel positioned like a real campus layout (main road, ring road, main gate, building labels), every slot a coloured parking bay (green available, amber booked, red occupied, grey maintenance; ⚡ EV, ♿ accessible, 🛵 two-wheeler, ⭐ smart pick), zone occupancy % and free counts, legend, tap a green slot to book, tap any other slot to see exactly why it is blocked; colours update in real time (SSE) in LIVE mode and from sample data in DEMO mode, with a slot-list view as the alternative
 - Live parking availability with zone filters (All / Block A / Block B / Library / Hostel, honest available/total counts) and a real-time slot grid
 - **Real-time availability stream** (`GET /api/parking/availability/stream`, Server-Sent Events) — every booking, check-in, check-out or cancel pushes an event after the database commit, so all open windows refresh their slot grid instantly without reloading; polling (10s) is only a fallback while the stream is down, and a slot taken in another window closes your booking sheet with a clear message
 - Parking slot booking with QR pass, check-in/check-out and overstay fines
@@ -14,10 +15,11 @@ A smart system for campus parking and EV charging, used by **students, staff and
 - **Charger fault reporting** — any user reports a charger fault (type + description) from the EV Charge page; an idle charger immediately goes to MAINTENANCE so nobody books a broken charger, admin is notified, and resolving the last open report in the admin dashboard returns it to AVAILABLE with a notification to the reporter
 - **Park + Charge bundle** — book parking and charging together, with a suggested charging window based on departure time
 - **Smart slot recommendation** (`GET /api/parking/recommendation`) — scores every free slot from live data (EV-bay match for the user's saved vehicle, free charger in the zone, distance, zone availability, price), never recommends accessible bays or staff bays to students, and explains the pick in plain words with a score and alternatives
-- No-show auto-release with waitlist, dynamic peak/off-peak pricing
+- **No-show auto-release** — a booking not checked in within 15 minutes becomes NO_SHOW automatically (checked every minute), the slot/charger is freed, the user is notified and open maps recolour instantly; peak/off-peak pricing (9–11 AM peak rate)
 - **Payments + receipts** — pay for a booking from My Bookings with a simulated campus wallet / UPI / card / Razorpay test method; the backend charges booking amount + any overstay fine, rejects a second payment for the same booking (409, no double charge) and cancelled/no-show bookings, saves the receipt with a transaction ID, and My Bookings shows PAID status plus full payment history
 - Notifications, and an admin dashboard with analytics
-- Green Points for off-peak/solar-hour charging, plus availability prediction
+- **Availability prediction** (`GET /api/parking/prediction`) — next-hour predicted free slots per zone from live occupancy plus a time-of-day peak factor (free now + expected departures − expected arrivals), with filling/easing/steady trend, confidence and a plain-English reason, shown on the campus map and home page; DEMO mode runs the same model on sample data and labels it as demo
+- **Green Points + eco impact** (`GET /api/green/summary`) — points, level (Seed/Bronze/Silver/Gold/Platinum) with progress to the next level, campus rank, top-5 leaderboard, and a CO₂-saved estimate from completed charging sessions (kWh × 0.55 kg/kWh, labelled as an estimate)
 
 ## Tech stack
 
@@ -110,6 +112,8 @@ Green Points stay fixed.
 | GET    | `/api/health`                 | Public liveness probe (Live/Demo banner) |
 | GET    | `/api/parking/zones`          | Zones with live slot grid                |
 | GET    | `/api/parking/recommendation` | Smart slot pick for the logged-in user   |
+| GET    | `/api/parking/prediction`    | Next-hour free-slot prediction per zone  |
+| GET    | `/api/green/summary`         | Green Points, level, rank, CO₂ est., leaderboard |
 | GET    | `/api/chargers`               | EV chargers and status                   |
 | POST   | `/api/chargers/{code}/fault-reports` | Report a charger fault            |
 | GET    | `/api/chargers/fault-reports/my`     | My fault reports                  |

@@ -10,6 +10,8 @@ import com.campus.smartparking.service.AuthService;
 import com.campus.smartparking.service.BookingService;
 import com.campus.smartparking.service.ChargerFaultService;
 import com.campus.smartparking.service.ChargingService;
+import com.campus.smartparking.service.GreenPointsService;
+import com.campus.smartparking.service.PredictionService;
 import com.campus.smartparking.service.CurrentUserService;
 import com.campus.smartparking.service.NotificationService;
 import com.campus.smartparking.service.PaymentService;
@@ -87,14 +89,17 @@ public final class Controllers {
         private final ParkingZoneRepository zones;
         private final RecommendationService recommendations;
         private final AvailabilityEventService availabilityEvents;
+        private final PredictionService predictions;
         private final CurrentUserService currentUser;
 
         public ParkingController(ParkingZoneRepository zones, RecommendationService recommendations,
                                  AvailabilityEventService availabilityEvents,
+                                 PredictionService predictions,
                                  CurrentUserService currentUser) {
             this.zones = zones;
             this.recommendations = recommendations;
             this.availabilityEvents = availabilityEvents;
+            this.predictions = predictions;
             this.currentUser = currentUser;
         }
 
@@ -125,6 +130,35 @@ public final class Controllers {
         @GetMapping("/recommendation")
         public Dtos.RecommendationResponse recommendation() {
             return recommendations.recommend(currentUser.currentUser());
+        }
+
+        /**
+         * Next-hour availability prediction per zone: live occupancy plus a
+         * time-of-day peak factor (free now + expected departures -
+         * expected arrivals), with trend, confidence and a plain reason.
+         */
+        @GetMapping("/prediction")
+        public Dtos.PredictionResponse prediction() {
+            currentUser.currentUser(); // logged-in users only, like the rest of the API
+            return predictions.predict();
+        }
+    }
+
+    /** Green Points: my level/rank, CO2 saved estimate and the leaderboard. */
+    @RestController
+    @RequestMapping("/api/green")
+    public static class GreenController {
+        private final GreenPointsService greenPoints;
+        private final CurrentUserService currentUser;
+
+        public GreenController(GreenPointsService greenPoints, CurrentUserService currentUser) {
+            this.greenPoints = greenPoints;
+            this.currentUser = currentUser;
+        }
+
+        @GetMapping("/summary")
+        public Dtos.GreenSummary summary() {
+            return greenPoints.summary(currentUser.currentUser());
         }
     }
 

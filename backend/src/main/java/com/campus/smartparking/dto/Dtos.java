@@ -230,6 +230,33 @@ public final class Dtos {
         }
     }
 
+    /**
+     * Next-hour availability prediction for one zone. {@code trend} is
+     * FILLING / EASING / STABLE, {@code confidence} HIGH or MEDIUM, and
+     * {@code reason} explains the estimate in plain words.
+     */
+    public record ZonePrediction(Long zoneId, String zoneCode, String zoneName,
+                                 long totalSlots, long availableNow, long predictedFreeNextHour,
+                                 long predictedOccupancyPercent, String trend,
+                                 String confidence, String reason) {
+    }
+
+    public record PredictionResponse(String generatedAt, String nextHourLabel,
+                                     List<ZonePrediction> zones, String modelNote) {
+    }
+
+    public record LeaderboardEntry(String name, String campusId, int greenPoints, boolean me) {
+    }
+
+    /**
+     * Green Points summary: my points/level/rank, CO2 saved estimate from
+     * completed charging sessions, and the campus top-5 leaderboard.
+     */
+    public record GreenSummary(int greenPoints, String level, int nextLevelAt, int pointsToNextLevel,
+                               int rank, int totalRankedUsers, BigDecimal energyChargedKwh,
+                               BigDecimal co2SavedKg, List<LeaderboardEntry> leaderboard) {
+    }
+
     public record ZoneOccupancy(String zone, long totalSlots, long availableSlots, long occupancyPercent) {
     }
 

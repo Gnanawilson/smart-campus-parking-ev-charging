@@ -12,6 +12,7 @@ import com.campus.smartparking.repository.ChargingSessionRepository;
 import com.campus.smartparking.repository.EvChargerRepository;
 import com.campus.smartparking.repository.ParkingSlotRepository;
 import com.campus.smartparking.repository.UserRepository;
+import com.campus.smartparking.repository.VehicleRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,18 +37,21 @@ public class BookingService {
     private final EvChargerRepository chargers;
     private final ChargingSessionRepository chargingSessions;
     private final UserRepository users;
+    private final VehicleRepository vehicles;
     private final NotificationService notificationService;
     private final AvailabilityEventService availabilityEvents;
 
     public BookingService(BookingRepository bookings, ParkingSlotRepository slots,
                           EvChargerRepository chargers, ChargingSessionRepository chargingSessions,
-                          UserRepository users, NotificationService notificationService,
+                          UserRepository users, VehicleRepository vehicles,
+                          NotificationService notificationService,
                           AvailabilityEventService availabilityEvents) {
         this.bookings = bookings;
         this.slots = slots;
         this.chargers = chargers;
         this.chargingSessions = chargingSessions;
         this.users = users;
+        this.vehicles = vehicles;
         this.notificationService = notificationService;
         this.availabilityEvents = availabilityEvents;
     }
@@ -71,6 +75,17 @@ public class BookingService {
             }
             if (slot.getType() == Enums.SlotType.STAFF_RESERVED && user.getRole() == Enums.Role.STUDENT) {
                 throw ApiException.badRequest("Slot " + slot.getCode() + " is reserved for staff");
+            }
+            // A car cannot take a two-wheeler bay (and vice versa) when the
+            // user has a saved vehicle; users without one are not blocked.
+            var vehicle = vehicles.findByUserOrderByIdAsc(user).stream().findFirst().orElse(null);
+            if (vehicle != null && vehicle.getCategory() != slot.getVehicleCategory()) {
+                throw ApiException.badRequest("Slot " + slot.getCode() + " is a "
+                        + (slot.getVehicleCategory() == Enums.VehicleCategory.TWO_WHEELER
+                            ? "two-wheeler" : "four-wheeler")
+                        + " bay and does not fit your saved vehicle. Pick a "
+                        + (vehicle.getCategory() == Enums.VehicleCategory.TWO_WHEELER
+                            ? "two-wheeler" : "four-wheeler") + " slot (green on the campus map).");
             }
         }
         if (request.type() == Enums.BookingType.EV || request.type() == Enums.BookingType.BUNDLE) {
@@ -214,7 +229,7 @@ public class BookingService {
         finishSession(booking, LocalDateTime.now());
         release(booking);
         notificationService.notify(user, "Booking cancelled",
-                booking.getBookingCode() + " was cancelled and released to the waitlist.", "BOOKING");
+                booking.getBookingCode() + " was cancelled and the slot was released.", "BOOKING");
         Booking saved = bookings.save(booking);
         availabilityEvents.publishAfterCommit("BOOKING_CANCELLED");
         return saved;

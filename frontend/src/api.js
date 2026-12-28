@@ -145,6 +145,8 @@ export const api = {
     return () => controller.abort();
   },
   recommendation() { return request('/api/parking/recommendation'); },
+  prediction() { return request('/api/parking/prediction'); },
+  greenSummary() { return request('/api/green/summary'); },
   chargers() { return request('/api/chargers'); },
   chargingEstimate(chargerCode, minutes) {
     return request(`/api/charging/estimate?chargerCode=${encodeURIComponent(chargerCode)}&minutes=${minutes}`);

@@ -24,6 +24,94 @@ function zoneStats(zone) {
   return { total, available, occupied, booked, occupancy: total ? Math.round(((occupied + booked) / total) * 100) : 0 };
 }
 
+/**
+ * Demo-mode mirror of the backend PredictionService model (same formula):
+ * predicted free = free now + expected departures - expected arrivals,
+ * where arrivals follow a time-of-day peak factor (1.0 at 9 AM).
+ * In LIVE mode the prediction always comes from GET /api/parking/prediction.
+ */
+const peakFactor = (hour) => ({
+  6: 0.35, 7: 0.55, 8: 0.85, 9: 1.0, 10: 0.95, 11: 0.75, 12: 0.6,
+  13: 0.55, 14: 0.6, 15: 0.7, 16: 0.85, 17: 0.65, 18: 0.45
+}[hour] ?? 0.25);
+const departureRate = (hour) => (hour >= 9 && hour < 11 ? 0.12
+  : (hour >= 12 && hour < 14) || (hour >= 16 && hour < 18) ? 0.35 : 0.22);
+const hourLabel = (hour) => `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 ? 'AM' : 'PM'}`;
+
+function localPrediction(zones, now = new Date()) {
+  const nextHour = (now.getHours() + 1) % 24;
+  return {
+    nextHourLabel: hourLabel(nextHour),
+    modelNote: 'Estimate from current occupancy + time-of-day peak factor: free now + expected departures - expected arrivals.',
+    zones: zones.map((zone) => {
+      const stats = zoneStats(zone);
+      const maintenance = zone.slots.filter((slot) => slot.status === 'MAINTENANCE').length;
+      const usable = Math.max(0, stats.total - maintenance);
+      const departures = Math.round(stats.occupied * departureRate(nextHour) + stats.booked * 0.05);
+      const arrivals = Math.round(usable * 0.2 * peakFactor(nextHour));
+      const predictedFree = Math.max(0, Math.min(usable, stats.available + departures - arrivals));
+      const trend = predictedFree > stats.available + 1 ? 'EASING'
+        : predictedFree < stats.available - 1 ? 'FILLING' : 'STABLE';
+      const reason = trend === 'FILLING'
+        ? `${hourLabel(nextHour)} is a busy arrival time, so about ${arrivals} vehicles are expected in and only ${departures} out.`
+        : trend === 'EASING'
+          ? `More vehicles leave than arrive around ${hourLabel(nextHour)} (about ${departures} out, ${arrivals} in), so slots should free up.`
+          : `Arrivals (about ${arrivals}) and departures (about ${departures}) roughly balance around ${hourLabel(nextHour)}.`;
+      return {
+        zoneId: zone.id, zoneCode: zone.code, zoneName: zone.name,
+        totalSlots: stats.total, availableNow: stats.available,
+        predictedFreeNextHour: predictedFree,
+        predictedOccupancyPercent: usable ? Math.round(((usable - predictedFree) / usable) * 100) : 100,
+        trend,
+        confidence: Math.abs(peakFactor(nextHour) - peakFactor(now.getHours())) >= 0.2 ? 'MEDIUM' : 'HIGH',
+        reason
+      };
+    })
+  };
+}
+
+/** Why a slot cannot be booked right now, in plain words for the map tap. */
+function slotUnavailableReason(slot, zone) {
+  const typeNote = slot.type === 'EV' ? ' (EV charging bay)'
+    : slot.type === 'ACCESSIBLE' ? ' (accessible bay)'
+    : slot.type === 'STAFF_RESERVED' ? ' (staff bay)' : '';
+  if (slot.status === 'BOOKED') return `Slot ${slot.code}${typeNote} in ${zone.name} is already booked by another user. Pick a green slot to book.`;
+  if (slot.status === 'OCCUPIED') return `Slot ${slot.code}${typeNote} in ${zone.name} is occupied — a vehicle is parked there now. Pick a green slot to book.`;
+  if (slot.status === 'MAINTENANCE') return `Slot ${slot.code}${typeNote} in ${zone.name} is under maintenance and cannot be booked. Pick a green slot to book.`;
+  return `Slot ${slot.code} in ${zone.name} is not available right now.`;
+}
+
+const greenLevel = (points) => (points >= 800 ? ['Platinum', points]
+  : points >= 500 ? ['Gold', 800] : points >= 250 ? ['Silver', 500]
+  : points >= 100 ? ['Bronze', 250] : ['Seed', 100]);
+
+/**
+ * Demo-mode Green summary (same shape as GET /api/green/summary).
+ * CO2 saved is an estimate: completed-session kWh x 0.55 kg per kWh.
+ */
+function localGreenSummary(user, chargingSessions) {
+  if (!user) return null;
+  const rows = leaderboard.map((row) => (row.id === user.campusId
+    ? { name: user.name, campusId: row.id, greenPoints: user.greenPoints, me: true }
+    : { name: row.name, campusId: row.id, greenPoints: row.points, me: false }));
+  if (!rows.some((row) => row.me)) {
+    rows.push({ name: user.name, campusId: user.campusId, greenPoints: user.greenPoints, me: true });
+  }
+  rows.sort((a, b) => b.greenPoints - a.greenPoints);
+  const energy = chargingSessions
+    .filter((session) => session.status === 'COMPLETED')
+    .reduce((sum, session) => sum + Number(session.energyKwh || 0), 0);
+  const [level, nextLevelAt] = greenLevel(user.greenPoints);
+  return {
+    greenPoints: user.greenPoints, level, nextLevelAt,
+    pointsToNextLevel: Math.max(0, nextLevelAt - user.greenPoints),
+    rank: rows.findIndex((row) => row.me) + 1, totalRankedUsers: rows.length,
+    energyChargedKwh: Math.round(energy * 100) / 100,
+    co2SavedKg: Math.round(energy * 0.55 * 10) / 10,
+    leaderboard: rows.slice(0, 5)
+  };
+}
+
 // ---- Mapping backend DTOs into the shapes the UI renders ----
 function mapZone(z) {
   return {
@@ -240,6 +328,10 @@ export default function App() {
   const [zoneId, setZoneId] = useState(1);
   const [zoneFilter, setZoneFilter] = useState('ALL');
   const [liveRecommendation, setLiveRecommendation] = useState(null);
+  const [livePrediction, setLivePrediction] = useState(null);
+  const [greenSummary, setGreenSummary] = useState(null);
+  const [parkingView, setParkingView] = useState('map');
+  const [mapNotice, setMapNotice] = useState('');
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [selectedCharger, setSelectedCharger] = useState(null);
   const [bundle, setBundle] = useState(true);
@@ -270,6 +362,13 @@ export default function App() {
     () => (mode === 'live' ? liveRecommendation : localRecommendation(zones, chargers, user)),
     [mode, liveRecommendation, zones, chargers, user]
   );
+  // LIVE: prediction + Green summary from the backend. DEMO: same model on
+  // sample data, always labelled as demo in the UI.
+  const prediction = mode === 'live' && livePrediction ? livePrediction : localPrediction(zones);
+  const predictionSource = mode === 'live' && livePrediction
+    ? '🟢 LIVE prediction from backend data'
+    : mode === 'live' ? '🟢 Computed from live slots' : '🟡 DEMO estimate — start the backend for a live prediction';
+  const green = mode === 'live' && greenSummary ? greenSummary : localGreenSummary(user, chargingSessions);
   const bookingZone = (selectedSlot && zones.find((z) => z.id === selectedSlot.zoneId)) || zone;
   const visibleZones = zoneFilter === 'ALL' ? zones : zones.filter((z) => z.id === zoneFilter);
   const isPeak = Number(startTime.slice(0, 2)) >= 9 && Number(startTime.slice(0, 2)) < 11;
@@ -292,6 +391,8 @@ export default function App() {
       ['notifications', api.notifications()],
       ['me', api.me()],
       ['recommendation', api.recommendation()],
+      ['prediction', api.prediction()],
+      ['green', api.greenSummary()],
       ['faults', api.myFaultReports()]
     ];
     if (role === 'ADMIN') jobs.push(['admin', api.adminSummary()], ['adminFaults', api.adminFaultReports()]);
@@ -328,6 +429,8 @@ export default function App() {
       if (key === 'me' && value) setUser((prev) => (prev ? { ...prev, ...mapUser(value) } : prev));
       if (key === 'admin' && value) setAdminSummary(value);
       if (key === 'recommendation' && value) setLiveRecommendation(value);
+      if (key === 'prediction' && value) setLivePrediction(value);
+      if (key === 'green' && value) setGreenSummary(value);
       if (key === 'faults' && Array.isArray(value)) setFaultReports(value);
       if (key === 'adminFaults' && Array.isArray(value)) setAdminFaultReports(value);
     });
@@ -419,6 +522,8 @@ export default function App() {
       setChargingSessions([]);
       setNotifications([]);
       setLiveRecommendation(null);
+    setLivePrediction(null);
+    setGreenSummary(null);
       setFaultReports([]);
       setAdminFaultReports([]);
       setZoneFilter('ALL');
@@ -465,6 +570,8 @@ export default function App() {
       setChargingSessions([]);
       setNotifications([]);
       setLiveRecommendation(null);
+    setLivePrediction(null);
+    setGreenSummary(null);
       setFaultReports([]);
       setAdminFaultReports([]);
       setZoneFilter('ALL');
@@ -534,6 +641,8 @@ export default function App() {
     setFaultReports([]);
     setAdminFaultReports([]);
     setLiveRecommendation(null);
+    setLivePrediction(null);
+    setGreenSummary(null);
     setZoneFilter('ALL');
     setSelectedSlot(null);
     setView('home');
@@ -544,8 +653,22 @@ export default function App() {
   }
 
   function selectSlot(slot, slotZone) {
+    // A car cannot take a two-wheeler bay (backend enforces this too):
+    // explain on the map instead of failing at confirm time.
+    if (user?.vehicleNumber && slot.vehicleCategory && slot.vehicleCategory !== user.vehicleCategory) {
+      setSelectedSlot(null);
+      setMapNotice(`Slot ${slot.code} in ${slotZone.name} is a ${slot.vehicleCategory === 'TWO_WHEELER' ? 'two-wheeler 🛵' : 'four-wheeler 🚗'} bay and does not fit your saved vehicle (${user.vehicleNumber}). Pick a green ${user.vehicleCategory === 'TWO_WHEELER' ? 'two-wheeler' : 'four-wheeler'} slot.`);
+      return;
+    }
     setZoneId(slotZone.id);
+    setMapNotice('');
     setSelectedSlot({ ...slot, zoneId: slotZone.id });
+  }
+
+  /** Tapping a non-green slot on the map explains exactly why it is blocked. */
+  function tapUnavailableSlot(slot, slotZone) {
+    setSelectedSlot(null);
+    setMapNotice(slotUnavailableReason(slot, slotZone));
   }
 
   /** Jump from the smart recommendation straight into its booking sheet. */
@@ -876,6 +999,7 @@ export default function App() {
         {view === 'home' && (
           <Home user={user} zones={zones} chargers={chargers} totals={totals} mode={mode}
             recommendation={recommendation} onBookRecommended={bookRecommended}
+            prediction={prediction} predictionSource={predictionSource} green={green}
             go={(v, zid) => { if (zid) { setZoneId(zid); setZoneFilter(zid); } setView(v); }} />
         )}
 
@@ -889,6 +1013,26 @@ export default function App() {
             <RecommendationCard recommendation={recommendation} mode={mode} backendLive={backendLive}
               onBook={bookRecommended} />
 
+            <div className="view-toggle" role="tablist" aria-label="Parking view">
+              <button role="tab" aria-selected={parkingView === 'map'}
+                className={parkingView === 'map' ? 'active' : ''}
+                onClick={() => setParkingView('map')}>🗺️ Campus map</button>
+              <button role="tab" aria-selected={parkingView === 'list'}
+                className={parkingView === 'list' ? 'active' : ''}
+                onClick={() => setParkingView('list')}>☰ Slot list</button>
+            </div>
+
+            {parkingView === 'map' && (
+              <>
+                <CampusMap zones={zones} prediction={prediction} selectedSlot={selectedSlot}
+                  recommendedSlotCode={recommendation?.available ? recommendation.slotCode : null}
+                  onSelect={selectSlot} onUnavailable={tapUnavailableSlot} />
+                {mapNotice && <p className="hint amber map-notice" role="status">{mapNotice}</p>}
+                <PredictionCard prediction={prediction} sourceLabel={predictionSource} />
+              </>
+            )}
+
+            {parkingView === 'list' && (<>
             <div className="zone-tabs" role="tablist" aria-label="Filter by zone">
               <button role="tab" aria-selected={zoneFilter === 'ALL'}
                 className={zoneFilter === 'ALL' ? 'active' : ''}
@@ -912,8 +1056,11 @@ export default function App() {
             {visibleZones.map((visibleZone) => (
               <ZoneSection key={visibleZone.id} zone={visibleZone} onlyAvailable={onlyAvailable}
                 selectedSlot={selectedSlot} recommendedSlotCode={recommendation?.available ? recommendation.slotCode : null}
-                onSelect={(slot) => selectSlot(slot, visibleZone)} />
+                onSelect={(slot) => selectSlot(slot, visibleZone)}
+                onUnavailable={(slot) => tapUnavailableSlot(slot, visibleZone)} />
             ))}
+            {mapNotice && <p className="hint amber map-notice" role="status">{mapNotice}</p>}
+            </>)}
 
             {selectedSlot && (
               <BookingSheet title={`Book slot ${selectedSlot.code} · ${bookingZone.name}`}
@@ -948,7 +1095,7 @@ export default function App() {
                   {charger.status === 'MAINTENANCE' && <small>Fault reported · technician assigned</small>}
                   <div className="actions">
                     <button className="primary" disabled={charger.status !== 'AVAILABLE'} onClick={() => setSelectedCharger(charger)}>
-                      {charger.status === 'AVAILABLE' ? 'Book charger' : charger.status === 'MAINTENANCE' ? 'Under maintenance' : 'Join waitlist'}
+                      {charger.status === 'AVAILABLE' ? 'Book charger' : charger.status === 'MAINTENANCE' ? 'Under maintenance' : 'Charger busy'}
                     </button>
                     <button className="ghost" onClick={() => { setFaultCharger(charger); setFaultDescription(''); }}>
                       Report fault
@@ -1069,7 +1216,7 @@ export default function App() {
                           && <button className="primary small" disabled={busy} onClick={() => { setPayTarget(booking); setPayMethod('WALLET'); }}>Pay {money(booking.totalDue ?? booking.amount)}</button>}
                       {booking.status === 'CONFIRMED' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-in', 'ACTIVE', `Checked in for ${booking.title}.`)}>Check in</button>}
                       {booking.status === 'ACTIVE' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-out', 'COMPLETED', `Checked out of ${booking.title}. Receipt sent.`)}>Check out</button>}
-                      {['CONFIRMED', 'ACTIVE'].includes(booking.status) && <button className="ghost small" disabled={busy} onClick={() => updateBooking(booking, 'cancel', 'CANCELLED', `${booking.title} cancelled and released to the waitlist.`)}>Cancel</button>}
+                      {['CONFIRMED', 'ACTIVE'].includes(booking.status) && <button className="ghost small" disabled={busy} onClick={() => updateBooking(booking, 'cancel', 'CANCELLED', `${booking.title} cancelled and the slot was released.`)}>Cancel</button>}
                     </div>
                   </div>
                 </article>
@@ -1433,7 +1580,7 @@ function Profile({ user, mode, busy, onSave }) {
   );
 }
 
-function Home({ user, zones, chargers, totals, mode, go, recommendation, onBookRecommended }) {
+function Home({ user, zones, chargers, totals, mode, go, recommendation, onBookRecommended, prediction, predictionSource, green }) {
   const freeChargers = chargers.filter((c) => c.status === 'AVAILABLE').length;
   const blockA = zones[0];
   return (
@@ -1449,8 +1596,11 @@ function Home({ user, zones, chargers, totals, mode, go, recommendation, onBookR
           </div>
         </div>
         <div className="points">
-          <small>Green Points</small><strong>{user.greenPoints}</strong>
-          <span>{mode === 'live' ? 'Earn more with solar-hour EV charging' : 'Rank #4 on campus · 182 kg CO₂ saved this semester'}</span>
+          <small>🌿 Green Points{green ? ` · ${green.level} level` : ''}</small>
+          <strong>{green ? green.greenPoints : user.greenPoints}</strong>
+          <span>{green && green.rank
+            ? `Rank #${green.rank} of ${green.totalRankedUsers} on campus · ≈${green.co2SavedKg} kg CO₂ saved (est.)`
+            : 'Earn more with solar-hour EV charging'}</span>
         </div>
       </div>
 
@@ -1469,27 +1619,23 @@ function Home({ user, zones, chargers, totals, mode, go, recommendation, onBookR
               <p>{zone.description}</p>
               <div className="progress"><span style={{ width: `${s.occupancy}%` }} /></div>
               <small>{s.occupancy}% full · {money(zone.hourlyRate)}/hr · peak {money(zone.peakRate)}/hr</small>
+              {(() => {
+                const pred = prediction?.zones.find((z) => z.zoneId === zone.id);
+                return pred ? (
+                  <small className="pred-chip">
+                    🔮 Next hour ({prediction.nextHourLabel}): ≈{pred.predictedFreeNextHour} free · {pred.trend.toLowerCase()}
+                  </small>
+                ) : null;
+              })()}
             </button>
           );
         })}
       </div>
 
+      <PredictionCard prediction={prediction} sourceLabel={predictionSource} />
+
       <div className="two-col">
-        {mode === 'demo' ? (
-          <div className="card">
-            <h2>Green Points leaderboard</h2>
-            {leaderboard.map((row, i) => (
-              <div className="leader-row" key={row.id}><span>#{i + 1} {row.name}</span><strong>{row.points} pts</strong></div>
-            ))}
-          </div>
-        ) : (
-          <div className="card">
-            <h2>Your Green Points</h2>
-            <p>You have <strong>{user.greenPoints} Green Points</strong> in the live backend.</p>
-            <p className="muted">EV charging earns 25 points, and 60 points during solar hours (11 AM–3 PM).</p>
-            <button className="primary" onClick={() => go('ev')}>Earn points</button>
-          </div>
-        )}
+        <GreenCard green={green} mode={mode} onEarn={() => go('ev')} />
         <RecommendationCard recommendation={recommendation} mode={mode}
           backendLive={mode === 'live'} onBook={onBookRecommended} compact />
       </div>
@@ -1556,7 +1702,7 @@ function RecommendationCard({ recommendation, mode, backendLive, onBook, compact
 }
 
 /** One zone's slot grid, used for both the All-zones and single-zone views. */
-function ZoneSection({ zone, onlyAvailable, selectedSlot, recommendedSlotCode, onSelect }) {
+function ZoneSection({ zone, onlyAvailable, selectedSlot, recommendedSlotCode, onSelect, onUnavailable }) {
   const stats = zoneStats(zone);
   const visibleSlots = zone.slots.filter((slot) => !onlyAvailable || slot.status === 'AVAILABLE');
   return (
@@ -1571,7 +1717,8 @@ function ZoneSection({ zone, onlyAvailable, selectedSlot, recommendedSlotCode, o
       <div className="legend">
         <span><i className="sw available" />Available</span><span><i className="sw booked" />Booked</span>
         <span><i className="sw occupied" />Occupied</span><span><i className="sw maintenance" />Maintenance</span>
-        <span>EV = charging bay</span><span>⭐ = smart pick</span>
+        <span>⚡ EV bay</span><span>♿ Accessible</span><span>⭐ Smart pick</span>
+        <span>Tap a green slot to book · tap any other slot to see why it is blocked</span>
       </div>
       {visibleSlots.length === 0 ? (
         <p className="hint amber">
@@ -1582,15 +1729,171 @@ function ZoneSection({ zone, onlyAvailable, selectedSlot, recommendedSlotCode, o
       ) : (
         <div className="slot-grid">
           {visibleSlots.map((slot) => (
-            <button key={slot.code} disabled={slot.status !== 'AVAILABLE'}
+            <button key={slot.code}
               className={`slot ${slot.status.toLowerCase()} ${selectedSlot?.code === slot.code ? 'selected' : ''} ${recommendedSlotCode === slot.code ? 'recommended' : ''}`}
-              onClick={() => onSelect(slot)}>
-              <strong>{recommendedSlotCode === slot.code ? '⭐ ' : ''}{slot.code}</strong>
+              aria-label={`Slot ${slot.code}, ${slot.status.toLowerCase()}`}
+              onClick={() => (slot.status === 'AVAILABLE' ? onSelect(slot) : onUnavailable(slot))}>
+              <strong>{recommendedSlotCode === slot.code ? '⭐ ' : ''}{slot.type === 'EV' ? '⚡ ' : slot.type === 'ACCESSIBLE' ? '♿ ' : ''}{slot.code}</strong>
               <small>{slot.type === 'EV' ? 'EV bay' : slot.type === 'ACCESSIBLE' ? 'Accessible' : slot.type === 'STAFF_RESERVED' ? 'Staff' : slot.status}</small>
             </button>
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+
+/**
+ * Visual campus slot map: the four zones positioned like a real campus
+ * layout (Block A + Library on top, Block B + Hostel below, main road in
+ * the middle, main gate at the bottom). Every slot is a coloured parking
+ * bay — green available, amber booked, red occupied, grey maintenance —
+ * fed by the same live/demo zone data as the list, so SSE/polling/demo
+ * updates recolour the map instantly. Tap green = booking sheet;
+ * tap any other colour = clear reason why it is blocked.
+ */
+const MAP_LAYOUT = [
+  { code: 'BLOCK_A', area: 'blocka', icon: '🏫', building: 'Block A building' },
+  { code: 'LIBRARY', area: 'library', icon: '📚', building: 'Central Library' },
+  { code: 'BLOCK_B', area: 'blockb', icon: '🏢', building: 'Block B building' },
+  { code: 'HOSTEL', area: 'hostel', icon: '🏠', building: 'Hostel blocks' }
+];
+
+function CampusMap({ zones, prediction, selectedSlot, recommendedSlotCode, onSelect, onUnavailable }) {
+  const byCode = Object.fromEntries(zones.map((z) => [z.code, z]));
+  const placed = MAP_LAYOUT.map((spot) => ({ ...spot, zone: byCode[spot.code] })).filter((spot) => spot.zone);
+  const extras = zones.filter((z) => !MAP_LAYOUT.some((spot) => spot.code === z.code));
+  return (
+    <div className="card campus-map-card">
+      <div className="charger-head">
+        <h2>🗺️ Campus slot map</h2>
+        <span className="pill available">Tap a green slot to book</span>
+      </div>
+      <div className="legend map-legend">
+        <span><i className="sw available" />Available</span>
+        <span><i className="sw booked" />Booked</span>
+        <span><i className="sw occupied" />Occupied</span>
+        <span><i className="sw maintenance" />Maintenance</span>
+        <span>⚡ EV bay</span><span>♿ Accessible</span><span>🛵 Two-wheeler</span><span>⭐ Smart pick</span>
+      </div>
+      <div className="campus-map" role="group" aria-label="Campus parking map">
+        {placed.map(({ area, icon, building, zone }) => {
+          const stats = zoneStats(zone);
+          const pred = prediction?.zones.find((z) => z.zoneId === zone.id);
+          return (
+            <section key={zone.id} className={`map-zone map-${area}`} aria-label={`${zone.name} parking`}>
+              <header className="map-zone-head">
+                <div>
+                  <strong>{icon} {zone.name}</strong>
+                  <small>{building} · {zone.distance} from gate</small>
+                </div>
+                <span className={`pill ${stats.available ? 'available' : 'maintenance'}`}>
+                  {stats.available}/{stats.total} free · {stats.occupancy}% full
+                </span>
+              </header>
+              <div className="progress map-progress" aria-hidden="true">
+                <span style={{ width: `${stats.occupancy}%` }} />
+              </div>
+              {pred && (
+                <p className="map-pred">🔮 Next hour ≈{pred.predictedFreeNextHour} free · {pred.trend.toLowerCase()}</p>
+              )}
+              <div className="map-slots">
+                {zone.slots.map((slot) => (
+                  <button key={slot.code} type="button"
+                    className={`map-slot ${slot.status.toLowerCase()} ${selectedSlot?.code === slot.code ? 'selected' : ''} ${recommendedSlotCode === slot.code ? 'recommended' : ''}`}
+                    title={`${slot.code} · ${slot.status}${slot.type !== 'STANDARD' ? ` · ${slot.type}` : ''}`}
+                    aria-label={`Slot ${slot.code} in ${zone.name}, ${slot.status.toLowerCase()}${slot.type === 'EV' ? ', EV bay' : slot.type === 'ACCESSIBLE' ? ', accessible bay' : ''}`}
+                    onClick={() => (slot.status === 'AVAILABLE' ? onSelect(slot, zone) : onUnavailable(slot, zone))}>
+                    <span className="map-slot-icon">
+                      {recommendedSlotCode === slot.code ? '⭐' : slot.type === 'EV' ? '⚡' : slot.type === 'ACCESSIBLE' ? '♿' : slot.type === 'STAFF_RESERVED' ? 'S' : slot.vehicleCategory === 'TWO_WHEELER' ? '🛵' : '🚗'}
+                    </span>
+                    <span className="map-slot-code">{slot.code}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          );
+        })}
+        <div className="map-road map-road-v" aria-hidden="true"><span>Main road</span></div>
+        <div className="map-road map-road-h" aria-hidden="true"><span>Ring road</span></div>
+        <div className="map-gate" aria-hidden="true">🚪 Main gate · Security check · QR pass scan</div>
+      </div>
+      {extras.length > 0 && (
+        <p className="muted">Also on campus: {extras.map((z) => `${z.name} (${zoneStats(z).available} free)`).join(' · ')}</p>
+      )}
+      <p className="muted">Colours update live with every booking, check-in and check-out. Tap a booked, occupied or maintenance slot and the app tells you why it cannot be booked.</p>
+    </div>
+  );
+}
+
+/**
+ * Next-hour availability prediction per zone, with trend + confidence.
+ * LIVE values come from GET /api/parking/prediction; DEMO values use the
+ * same explainable model on sample data and are labelled as demo.
+ */
+function PredictionCard({ prediction, sourceLabel }) {
+  if (!prediction) return null;
+  const trendIcon = { FILLING: '📈 Filling up', EASING: '📉 Freeing up', STABLE: '➡️ Steady' };
+  return (
+    <div className="card prediction-card">
+      <div className="charger-head">
+        <h2>🔮 Availability prediction — next hour ({prediction.nextHourLabel})</h2>
+        <span className="pill">{sourceLabel}</span>
+      </div>
+      <div className="prediction-grid">
+        {prediction.zones.map((z) => (
+          <article key={z.zoneId} className="prediction-zone">
+            <div className="charger-head">
+              <strong>{z.zoneName}</strong>
+              <span className={`pill ${z.trend === 'FILLING' ? 'booked' : 'available'}`}>{trendIcon[z.trend] || z.trend}</span>
+            </div>
+            <p className="prediction-number">≈{z.predictedFreeNextHour} <small>free of {z.totalSlots} · now {z.availableNow} free</small></p>
+            <div className="progress" aria-hidden="true"><span style={{ width: `${z.predictedOccupancyPercent}%` }} /></div>
+            <small>{z.predictedOccupancyPercent}% full expected · {z.confidence.toLowerCase()} confidence</small>
+            <p className="muted">{z.reason}</p>
+          </article>
+        ))}
+      </div>
+      <p className="muted">{prediction.modelNote}</p>
+    </div>
+  );
+}
+
+/**
+ * Green Points + eco impact: level progress, campus rank, CO2 saved
+ * estimate from completed charging, and the top-5 leaderboard.
+ * LIVE from GET /api/green/summary; DEMO mirrors it on sample data.
+ */
+function GreenCard({ green, mode, onEarn }) {
+  if (!green) return null;
+  const progress = green.nextLevelAt > 0
+    ? Math.min(100, Math.round((green.greenPoints / green.nextLevelAt) * 100)) : 100;
+  return (
+    <div className="card green-card">
+      <div className="charger-head">
+        <h2>🌿 Green Points &amp; eco impact</h2>
+        <span className="pill available">{green.level} level</span>
+      </div>
+      <p className="green-number">{green.greenPoints} <small>points{green.rank ? ` · rank #${green.rank} of ${green.totalRankedUsers}` : ''}</small></p>
+      <div className="progress" aria-hidden="true"><span style={{ width: `${progress}%` }} /></div>
+      <small>{green.pointsToNextLevel > 0
+        ? `${green.pointsToNextLevel} points to the next level (${green.nextLevelAt} pts)`
+        : 'Top level reached — keep charging green!'}</small>
+      <div className="eco-grid">
+        <div><strong>≈{green.co2SavedKg} kg</strong><small>CO₂ saved (est.)</small></div>
+        <div><strong>{Number(green.energyChargedKwh).toFixed(1)} kWh</strong><small>charged (completed)</small></div>
+        <div><strong>+60 pts</strong><small>solar-hour charging 11 AM–3 PM</small></div>
+      </div>
+      <p className="muted">CO₂ estimate = completed charging kWh × 0.55 kg saved per kWh vs a petrol car. EV charging earns 25 points, 60 in solar hours.</p>
+      <h3 className="green-board-title">🏆 Campus leaderboard{mode === 'demo' ? ' (demo)' : ''}</h3>
+      {green.leaderboard.map((row, i) => (
+        <div className={`leader-row ${row.me ? 'me' : ''}`} key={row.campusId}>
+          <span>{i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`} {row.name}{row.me ? ' (you)' : ''}</span>
+          <strong>{row.greenPoints} pts</strong>
+        </div>
+      ))}
+      <div className="actions"><button className="primary" onClick={onEarn}>Earn points — book EV charging</button></div>
     </div>
   );
 }
@@ -1619,7 +1922,7 @@ function BookingSheet({ title, date, setDate, startTime, setStartTime, duration,
         <div><small>Estimated total</small><strong>{money(price)}{priceNote ? <span> {priceNote}</span> : null}</strong></div>
         <button className="primary big" onClick={onConfirm} disabled={busy}>{busy ? 'Booking…' : 'Confirm & pay'}</button>
       </div>
-      <p className="muted">No-show protection: if you do not check in within 15 minutes, the booking is released to the waitlist automatically.</p>
+      <p className="muted">No-show protection: if you do not check in within 15 minutes, the booking is released automatically and the slot becomes free for others.</p>
     </div>
   );
 }
