@@ -213,6 +213,7 @@ function mapUser(u) {
     department: u.department || '', vehicle: u.vehicle || '—',
     vehicleNumber: u.vehicleNumber || '', vehicleModel: u.vehicleModel || '',
     fuelType: u.fuelType || 'PETROL', vehicleCategory: u.vehicleCategory || 'FOUR_WHEELER',
+    accessiblePermit: !!u.accessiblePermit,
     greenPoints: u.greenPoints ?? 0, wallet: 500
   };
 }
@@ -236,7 +237,8 @@ function localRecommendation(zones, chargers, user) {
       const metres = parseInt(String(zone.distance).replace(/[^0-9]/g, ''), 10) || 0;
       const freeCharger = chargers.some((c) => c.zone === zone.name && c.status === 'AVAILABLE');
       for (const slot of zone.slots) {
-        if (slot.status !== 'AVAILABLE' || slot.type === 'ACCESSIBLE') continue;
+        if (slot.status !== 'AVAILABLE') continue;
+        if (slot.type === 'ACCESSIBLE' && !user.accessiblePermit) continue;
         if (slot.type === 'STAFF_RESERVED' && user.role === 'STUDENT') continue;
         if (slot.type === 'EV' && !electric && !allowEvBayForNonEv) continue;
         if (category && slot.vehicleCategory !== category) continue;
@@ -246,6 +248,7 @@ function localRecommendation(zones, chargers, user) {
           + Math.max(0, 15 - zone.hourlyRate / 2);
         const reasons = [];
         if (electric && slot.type === 'EV') { score += 20; reasons.push('EV bay for your electric vehicle'); }
+        if (slot.type === 'ACCESSIBLE') { score += 15; reasons.push('accessible bay reserved for permit holders like you'); }
         if (electric && freeCharger) { score += 10; reasons.push('a charger is free in this zone, so Park + Charge works'); }
         reasons.push(`${zone.name} is ${zone.distance} away`);
         reasons.push(`${stats.available} of ${stats.total} slots free in ${zone.name} right now`);
@@ -601,6 +604,7 @@ export default function App() {
         department: payload.department, vehicleNumber: payload.vehicleNumber,
         vehicleModel: payload.vehicleModel, fuelType: payload.fuelType,
         vehicleCategory: payload.vehicleCategory,
+        accessiblePermit: !!payload.accessiblePermit,
         vehicle: payload.vehicleNumber
           ? `${payload.vehicleNumber}${payload.vehicleModel ? ` · ${payload.vehicleModel}` : ''}`
           : '—'
@@ -653,6 +657,13 @@ export default function App() {
   }
 
   function selectSlot(slot, slotZone) {
+    // Accessible bays are for permit holders (backend enforces this too):
+    // explain on the map instead of failing at confirm time.
+    if (slot.type === 'ACCESSIBLE' && !user?.accessiblePermit) {
+      setSelectedSlot(null);
+      setMapNotice(`Slot ${slot.code} in ${slotZone.name} is an accessible bay ♿, reserved for users who need it. If you need an accessible bay, switch on "I need an accessible bay" in your Profile first; otherwise please pick a standard green slot.`);
+      return;
+    }
     // A car cannot take a two-wheeler bay (backend enforces this too):
     // explain on the map instead of failing at confirm time.
     if (user?.vehicleNumber && slot.vehicleCategory && slot.vehicleCategory !== user.vehicleCategory) {
@@ -1470,7 +1481,8 @@ function Profile({ user, mode, busy, onSave }) {
         fullName: user.name || '', email: user.email || '', phone: user.phone || '',
         department: user.department || '', vehicleNumber: user.vehicleNumber || '',
         vehicleModel: user.vehicleModel || '', fuelType: user.fuelType || 'PETROL',
-        vehicleCategory: user.vehicleCategory || 'FOUR_WHEELER'
+        vehicleCategory: user.vehicleCategory || 'FOUR_WHEELER',
+        accessiblePermit: !!user.accessiblePermit
       });
     }
   }, [user, editing]);
@@ -1490,7 +1502,8 @@ function Profile({ user, mode, busy, onSave }) {
       phone: form.phone.trim() || null, department: form.department.trim() || null,
       vehicleNumber: form.vehicleNumber.trim().toUpperCase() || null,
       vehicleModel: form.vehicleModel.trim() || null,
-      fuelType: form.fuelType, vehicleCategory: form.vehicleCategory
+      fuelType: form.fuelType, vehicleCategory: form.vehicleCategory,
+      accessiblePermit: !!form.accessiblePermit
     });
     if (saved) setEditing(false);
   }
@@ -1524,6 +1537,7 @@ function Profile({ user, mode, busy, onSave }) {
             <div><dt>Phone</dt><dd>{user.phone || '—'}</dd></div>
             <div><dt>Vehicle</dt><dd>{user.vehicle}</dd></div>
             <div><dt>Fuel / type</dt><dd>{user.vehicleNumber ? `${user.fuelType} · ${user.vehicleCategory === 'TWO_WHEELER' ? 'Two-wheeler' : 'Four-wheeler'}` : '—'}</dd></div>
+            <div><dt>Accessible bay</dt><dd>{user.accessiblePermit ? '♿ Yes — I need an accessible bay' : 'No'}</dd></div>
           </dl>
         </div>
         <form className="card auth-form" onSubmit={submit}>
@@ -1565,6 +1579,11 @@ function Profile({ user, mode, busy, onSave }) {
               </select>
             </label>
           </div>
+          <label className="bundle">
+            <input type="checkbox" checked={!!form.accessiblePermit} disabled={!editing}
+              onChange={(e) => setForm((prev) => ({ ...prev, accessiblePermit: e.target.checked }))} />
+            <span><strong>I need an accessible bay ♿</strong><small>Only switch this on if you need an accessible bay. Accessible bays can be booked only by users with this on, so they stay free for the people they are reserved for.</small></span>
+          </label>
           {editing && <p className="muted">Clear the vehicle number to remove the saved vehicle. Campus ID ({user.campusId}) and role ({user.role}) stay fixed.</p>}
           {formError && <p className="form-error" role="alert">{formError}</p>}
           {editing && (

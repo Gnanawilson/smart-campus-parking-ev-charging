@@ -146,4 +146,21 @@ class RecommendationServiceTests {
         assertFalse(result.available());
         assertTrue(result.reason().contains("No suitable slot"), result.reason());
     }
+
+    @Test
+    void permitHolderIsRecommendedAccessibleBay() {
+        AppUser student = user(Enums.Role.STUDENT);
+        student.setAccessiblePermit(true);
+        ParkingZone blockA = zone(1, "Block A", "120 m", "20",
+                slot("A-01", Enums.SlotType.ACCESSIBLE, Enums.VehicleCategory.FOUR_WHEELER),
+                slot("A-02", Enums.SlotType.STANDARD, Enums.VehicleCategory.FOUR_WHEELER));
+
+        Dtos.RecommendationResponse result = service(student,
+                vehicle(Enums.FuelType.PETROL, Enums.VehicleCategory.FOUR_WHEELER),
+                List.of(blockA), List.of()).recommend(student);
+
+        assertTrue(result.available());
+        assertEquals("A-01", result.slotCode());
+        assertTrue(result.reason().toLowerCase().contains("accessible bay"), result.reason());
+    }
 }

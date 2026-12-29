@@ -44,7 +44,8 @@ public final class Dtos {
             @Size(max = 20) String vehicleNumber,
             @Size(max = 60) String vehicleModel,
             Enums.FuelType fuelType,
-            Enums.VehicleCategory vehicleCategory) {
+            Enums.VehicleCategory vehicleCategory,
+            Boolean accessiblePermit) {
     }
 
     public record LoginRequest(@NotBlank String campusId, @NotBlank String password) {
@@ -63,18 +64,21 @@ public final class Dtos {
             @Size(max = 20) String vehicleNumber,
             @Size(max = 60) String vehicleModel,
             Enums.FuelType fuelType,
-            Enums.VehicleCategory vehicleCategory) {
+            Enums.VehicleCategory vehicleCategory,
+            Boolean accessiblePermit) {
     }
 
     public record UserResponse(Long id, String campusId, String fullName, String email,
                                Enums.Role role, String department, String phone,
                                int greenPoints, String vehicle,
                                String vehicleNumber, String vehicleModel,
-                               Enums.FuelType fuelType, Enums.VehicleCategory vehicleCategory) {
+                               Enums.FuelType fuelType, Enums.VehicleCategory vehicleCategory,
+                               boolean accessiblePermit) {
         public static UserResponse from(AppUser user) {
             return new UserResponse(user.getId(), user.getCampusId(), user.getFullName(),
                     user.getEmail(), user.getRole(), user.getDepartment(), user.getPhone(),
-                    user.getGreenPoints(), null, null, null, null, null);
+                    user.getGreenPoints(), null, null, null, null, null,
+                    user.isAccessiblePermit());
         }
     }
 

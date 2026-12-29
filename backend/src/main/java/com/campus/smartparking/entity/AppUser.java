@@ -44,6 +44,14 @@ public class AppUser {
 
     private int greenPoints;
 
+    /**
+     * True only for users who need an accessible (♿) bay. Set from the
+     * profile page; the backend refuses accessible-bay bookings without it,
+     * so those bays stay free for the people they are reserved for.
+     */
+    @Column(nullable = false)
+    private boolean accessiblePermit;
+
     @Column(nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -112,6 +120,14 @@ public class AppUser {
 
     public void setGreenPoints(int greenPoints) {
         this.greenPoints = greenPoints;
+    }
+
+    public boolean isAccessiblePermit() {
+        return accessiblePermit;
+    }
+
+    public void setAccessiblePermit(boolean accessiblePermit) {
+        this.accessiblePermit = accessiblePermit;
     }
 
     public LocalDateTime getCreatedAt() {

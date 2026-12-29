@@ -76,6 +76,15 @@ public class BookingService {
             if (slot.getType() == Enums.SlotType.STAFF_RESERVED && user.getRole() == Enums.Role.STUDENT) {
                 throw ApiException.badRequest("Slot " + slot.getCode() + " is reserved for staff");
             }
+            // Accessible bays are reserved for permit holders. Enforced here
+            // in the backend (not only hidden in the UI), so a direct API
+            // booking cannot take one either.
+            if (slot.getType() == Enums.SlotType.ACCESSIBLE && !user.isAccessiblePermit()) {
+                throw ApiException.badRequest("Slot " + slot.getCode()
+                        + " is an accessible bay, reserved for users who need it. "
+                        + "If you need an accessible bay, switch on \"I need an accessible bay\" "
+                        + "in your Profile first; otherwise please pick a standard slot.");
+            }
             // A car cannot take a two-wheeler bay (and vice versa) when the
             // user has a saved vehicle; users without one are not blocked.
             var vehicle = vehicles.findByUserOrderByIdAsc(user).stream().findFirst().orElse(null);

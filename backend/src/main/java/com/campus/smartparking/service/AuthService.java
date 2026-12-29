@@ -66,6 +66,7 @@ public class AuthService {
         user.setRole(role);
         user.setDepartment(blankToNull(request.department()));
         user.setPhone(blankToNull(request.phone()));
+        user.setAccessiblePermit(Boolean.TRUE.equals(request.accessiblePermit()));
         user = users.save(user);
 
         if (vehicleNumber != null) {
@@ -106,6 +107,11 @@ public class AuthService {
         user.setEmail(blankToNull(request.email()));
         user.setDepartment(blankToNull(request.department()));
         user.setPhone(blankToNull(request.phone()));
+        // Null (an older client that does not send the field) keeps the
+        // saved value instead of silently removing the permit.
+        if (request.accessiblePermit() != null) {
+            user.setAccessiblePermit(request.accessiblePermit());
+        }
         users.save(user);
 
         if (vehicleNumber == null) {
@@ -139,7 +145,8 @@ public class AuthService {
                 vehicle != null ? vehicle.getRegistrationNumber() : null,
                 vehicle != null ? vehicle.getModel() : null,
                 vehicle != null ? vehicle.getFuelType() : null,
-                vehicle != null ? vehicle.getCategory() : null);
+                vehicle != null ? vehicle.getCategory() : null,
+                user.isAccessiblePermit());
     }
 
     @Transactional(readOnly = true)

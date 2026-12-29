@@ -43,9 +43,10 @@ import java.util.List;
  * </ul>
  *
  * <p>Hard rules (never recommended): slots that are not AVAILABLE,
- * ACCESSIBLE bays (kept free for people who need them; the app has no
- * accessibility flag to check), STAFF_RESERVED bays for students, and slots
- * whose vehicle category does not match the user's saved vehicle.
+ * ACCESSIBLE bays for users without an accessible permit on their profile
+ * (permit holders get a +15 accessible-bay bonus, so the bay reserved for
+ * them is preferred), STAFF_RESERVED bays for students, and slots whose
+ * vehicle category does not match the user's saved vehicle.
  */
 @Service
 public class RecommendationService {
@@ -92,8 +93,12 @@ public class RecommendationService {
         if (scored.isEmpty()) {
             return new Dtos.RecommendationResponse(false, null, null, null, null, null, null,
                     null, null, 0, 0, 0,
-                    "No suitable slot is free right now. Accessible bays are kept free for people who need them, "
-                            + "so they are never recommended here. Please check again in a few minutes.",
+                    user.isAccessiblePermit()
+                            ? "No suitable slot is free right now, including the accessible bays. "
+                                    + "Please check again in a few minutes."
+                            : "No suitable slot is free right now. Accessible bays are kept free for "
+                                    + "permit holders, so they are not recommended here. "
+                                    + "Please check again in a few minutes.",
                     List.of(), basedOn, List.of());
         }
 
@@ -141,6 +146,12 @@ public class RecommendationService {
                     score += 20;
                     reasons.add("EV bay for your electric vehicle");
                 }
+                if (slot.getType() == Enums.SlotType.ACCESSIBLE) {
+                    // Only permit holders reach here (see isEligible): prefer
+                    // the bay reserved for them over a standard bay.
+                    score += 15;
+                    reasons.add("accessible bay reserved for permit holders like you");
+                }
                 if (electric && freeChargerInZone) {
                     score += 10;
                     reasons.add("a charger is free in this zone, so Park + Charge works");
@@ -167,9 +178,9 @@ public class RecommendationService {
     private boolean isEligible(AppUser user, ParkingSlot slot, boolean electric,
                                Enums.VehicleCategory category, boolean allowEvBayForNonEv) {
         if (slot.getStatus() != Enums.SlotStatus.AVAILABLE) return false;
-        // Accessible bays are reserved for people who need them. The app does
-        // not store an accessibility need, so never recommend one.
-        if (slot.getType() == Enums.SlotType.ACCESSIBLE) return false;
+        // Accessible bays are reserved for permit holders (profile flag,
+        // enforced again in BookingService when the booking is created).
+        if (slot.getType() == Enums.SlotType.ACCESSIBLE && !user.isAccessiblePermit()) return false;
         if (slot.getType() == Enums.SlotType.STAFF_RESERVED && user.getRole() == Enums.Role.STUDENT) {
             return false;
         }

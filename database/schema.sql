@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
     department    VARCHAR(100) NULL,
     phone         VARCHAR(20)  NULL,
     green_points  INT          NOT NULL DEFAULT 0,
+    accessible_permit BOOLEAN  NOT NULL DEFAULT FALSE, -- may book ACCESSIBLE bays
     created_at    DATETIME(6)  NOT NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uk_users_campus_id (campus_id)
