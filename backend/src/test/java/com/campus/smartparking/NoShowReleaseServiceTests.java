@@ -11,6 +11,7 @@ import com.campus.smartparking.repository.ParkingSlotRepository;
 import com.campus.smartparking.service.AvailabilityEventService;
 import com.campus.smartparking.service.NoShowReleaseService;
 import com.campus.smartparking.service.NotificationService;
+import com.campus.smartparking.service.WaitlistService;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
@@ -52,7 +53,8 @@ class NoShowReleaseServiceTests {
         ChargingSessionRepository sessions = mock(ChargingSessionRepository.class);
         when(sessions.findByBooking(booking)).thenReturn(Optional.empty());
         return new NoShowReleaseService(bookings, mock(ParkingSlotRepository.class),
-                mock(EvChargerRepository.class), sessions, notifications, events);
+                mock(EvChargerRepository.class), sessions, notifications, events,
+                mock(WaitlistService.class));
     }
 
     @Test

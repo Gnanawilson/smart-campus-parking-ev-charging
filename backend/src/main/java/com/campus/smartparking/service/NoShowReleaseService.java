@@ -35,18 +35,21 @@ public class NoShowReleaseService {
     private final ChargingSessionRepository chargingSessions;
     private final NotificationService notificationService;
     private final AvailabilityEventService availabilityEvents;
+    private final WaitlistService waitlistService;
 
     public NoShowReleaseService(BookingRepository bookings, ParkingSlotRepository slots,
                                 EvChargerRepository chargers,
                                 ChargingSessionRepository chargingSessions,
                                 NotificationService notificationService,
-                                AvailabilityEventService availabilityEvents) {
+                                AvailabilityEventService availabilityEvents,
+                                WaitlistService waitlistService) {
         this.bookings = bookings;
         this.slots = slots;
         this.chargers = chargers;
         this.chargingSessions = chargingSessions;
         this.notificationService = notificationService;
         this.availabilityEvents = availabilityEvents;
+        this.waitlistService = waitlistService;
     }
 
     /** Runs every minute; releases every booking past its check-in window. */
@@ -73,6 +76,8 @@ public class NoShowReleaseService {
                     && booking.getSlot().getStatus() != Enums.SlotStatus.MAINTENANCE) {
                 booking.getSlot().setStatus(Enums.SlotStatus.AVAILABLE);
                 slots.save(booking.getSlot());
+                // The freed slot is offered to the first waitlisted user.
+                waitlistService.offerNextWaiter(booking.getSlot());
             }
             if (booking.getCharger() != null
                     && booking.getCharger().getStatus() != Enums.ChargerStatus.MAINTENANCE) {

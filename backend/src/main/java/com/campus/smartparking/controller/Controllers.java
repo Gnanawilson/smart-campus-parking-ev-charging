@@ -16,6 +16,7 @@ import com.campus.smartparking.service.CurrentUserService;
 import com.campus.smartparking.service.NotificationService;
 import com.campus.smartparking.service.PaymentService;
 import com.campus.smartparking.service.RecommendationService;
+import com.campus.smartparking.service.WaitlistService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -246,6 +247,42 @@ public final class Controllers {
     }
 
     /** EV charging sessions: estimate, my sessions, start and stop. */
+    /** Slot waitlist: join a booked slot's queue, see my queue spots, leave. */
+    @RestController
+    @RequestMapping("/api/waitlist")
+    public static class WaitlistController {
+        private final WaitlistService waitlistService;
+        private final CurrentUserService currentUser;
+
+        public WaitlistController(WaitlistService waitlistService, CurrentUserService currentUser) {
+            this.waitlistService = waitlistService;
+            this.currentUser = currentUser;
+        }
+
+        @PostMapping("/{slotCode}")
+        @Transactional
+        public ResponseEntity<Dtos.WaitlistEntryResponse> join(@PathVariable("slotCode") String slotCode) {
+            var entry = waitlistService.join(currentUser.currentUser(), slotCode);
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(Dtos.WaitlistEntryResponse.from(entry, waitlistService.positionOf(entry)));
+        }
+
+        @GetMapping("/my")
+        @Transactional(readOnly = true)
+        public List<Dtos.WaitlistEntryResponse> myEntries() {
+            return waitlistService.myEntries(currentUser.currentUser()).stream()
+                    .map(e -> Dtos.WaitlistEntryResponse.from(e, waitlistService.positionOf(e)))
+                    .toList();
+        }
+
+        @PostMapping("/{id}/leave")
+        @Transactional
+        public Dtos.WaitlistEntryResponse leave(@PathVariable("id") Long id) {
+            var entry = waitlistService.leave(currentUser.currentUser(), id);
+            return Dtos.WaitlistEntryResponse.from(entry, 0);
+        }
+    }
+
     @RestController
     @RequestMapping("/api/charging")
     public static class ChargingController {

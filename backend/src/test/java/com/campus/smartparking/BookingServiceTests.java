@@ -16,6 +16,7 @@ import com.campus.smartparking.service.ApiException;
 import com.campus.smartparking.service.AvailabilityEventService;
 import com.campus.smartparking.service.BookingService;
 import com.campus.smartparking.service.NotificationService;
+import com.campus.smartparking.service.WaitlistService;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -48,7 +49,8 @@ class BookingServiceTests {
         when(bookings.save(any(Booking.class))).thenAnswer(invocation -> invocation.getArgument(0));
         return new BookingService(bookings, slots, mock(EvChargerRepository.class),
                 mock(ChargingSessionRepository.class), mock(UserRepository.class), vehicles,
-                mock(NotificationService.class), mock(AvailabilityEventService.class));
+                mock(NotificationService.class), mock(AvailabilityEventService.class),
+                mock(WaitlistService.class));
     }
 
     private AppUser user(boolean accessiblePermit) {

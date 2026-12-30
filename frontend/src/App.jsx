@@ -335,6 +335,8 @@ export default function App() {
   const [greenSummary, setGreenSummary] = useState(null);
   const [parkingView, setParkingView] = useState('map');
   const [mapNotice, setMapNotice] = useState('');
+  const [waitlistEntries, setWaitlistEntries] = useState([]);
+  const [waitlistCandidate, setWaitlistCandidate] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [selectedCharger, setSelectedCharger] = useState(null);
   const [bundle, setBundle] = useState(true);
@@ -396,7 +398,8 @@ export default function App() {
       ['recommendation', api.recommendation()],
       ['prediction', api.prediction()],
       ['green', api.greenSummary()],
-      ['faults', api.myFaultReports()]
+      ['faults', api.myFaultReports()],
+      ['waitlist', api.myWaitlist()]
     ];
     if (role === 'ADMIN') jobs.push(['admin', api.adminSummary()], ['adminFaults', api.adminFaultReports()]);
     const results = await Promise.allSettled(jobs.map(([, p]) => p));
@@ -435,6 +438,7 @@ export default function App() {
       if (key === 'prediction' && value) setLivePrediction(value);
       if (key === 'green' && value) setGreenSummary(value);
       if (key === 'faults' && Array.isArray(value)) setFaultReports(value);
+      if (key === 'waitlist' && Array.isArray(value)) setWaitlistEntries(value);
       if (key === 'adminFaults' && Array.isArray(value)) setAdminFaultReports(value);
     });
     setConnected(!anyUnreachable);
@@ -680,6 +684,57 @@ export default function App() {
   function tapUnavailableSlot(slot, slotZone) {
     setSelectedSlot(null);
     setMapNotice(slotUnavailableReason(slot, slotZone));
+    // Booked/occupied slots can be waitlisted; maintenance slots cannot.
+    setWaitlistCandidate(
+      slot.status === 'BOOKED' || slot.status === 'OCCUPIED'
+        ? { slot, zone: slotZone } : null);
+  }
+
+  /** Join the tapped slot's waitlist queue (live backend or demo-local). */
+  async function joinWaitlist() {
+    if (!waitlistCandidate || busy) return;
+    const { slot, zone: slotZone } = waitlistCandidate;
+    if (mode !== 'live') {
+      if (waitlistEntries.some((e) => e.slotCode === slot.code)) {
+        setToast(`You are already on the waitlist for ${slot.code} (demo)`);
+        return;
+      }
+      setWaitlistEntries((prev) => [{
+        id: `demo-${Date.now()}`, slotCode: slot.code, zoneName: slotZone.name,
+        slotStatus: slot.status, status: 'WAITING', position: 1
+      }, ...prev]);
+      setWaitlistCandidate(null);
+      setMapNotice('');
+      setToast(`Waitlisted for ${slot.code} · position 1 (demo)`);
+      return;
+    }
+    setBusy(true);
+    try {
+      const entry = await api.joinWaitlist(slot.code);
+      setWaitlistCandidate(null);
+      setMapNotice('');
+      setToast(`Waitlisted for ${entry.slotCode} · position ${entry.position} — we will notify you first when it frees`);
+      await refreshLive(user.role);
+    } catch (error) {
+      setToast(error.message || 'Could not join the waitlist');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leaveWaitlist(entry) {
+    if (mode !== 'live') {
+      setWaitlistEntries((prev) => prev.filter((e) => e.id !== entry.id));
+      setToast(`Left the waitlist for ${entry.slotCode} (demo)`);
+      return;
+    }
+    try {
+      await api.leaveWaitlist(entry.id);
+      setToast(`Left the waitlist for ${entry.slotCode}`);
+      await refreshLive(user.role);
+    } catch (error) {
+      setToast(error.message || 'Could not leave the waitlist');
+    }
   }
 
   /** Jump from the smart recommendation straight into its booking sheet. */
@@ -1038,7 +1093,16 @@ export default function App() {
                 <CampusMap zones={zones} prediction={prediction} selectedSlot={selectedSlot}
                   recommendedSlotCode={recommendation?.available ? recommendation.slotCode : null}
                   onSelect={selectSlot} onUnavailable={tapUnavailableSlot} />
-                {mapNotice && <p className="hint amber map-notice" role="status">{mapNotice}</p>}
+                {mapNotice && (
+                  <div className="hint amber map-notice" role="status">
+                    <p>{mapNotice}</p>
+                    {waitlistCandidate && (
+                      <button className="primary" disabled={busy} onClick={joinWaitlist}>
+                        Join waitlist for {waitlistCandidate.slot.code}
+                      </button>
+                    )}
+                  </div>
+                )}
                 <PredictionCard prediction={prediction} sourceLabel={predictionSource} />
               </>
             )}
@@ -1070,7 +1134,16 @@ export default function App() {
                 onSelect={(slot) => selectSlot(slot, visibleZone)}
                 onUnavailable={(slot) => tapUnavailableSlot(slot, visibleZone)} />
             ))}
-            {mapNotice && <p className="hint amber map-notice" role="status">{mapNotice}</p>}
+            {mapNotice && (
+                  <div className="hint amber map-notice" role="status">
+                    <p>{mapNotice}</p>
+                    {waitlistCandidate && (
+                      <button className="primary" disabled={busy} onClick={joinWaitlist}>
+                        Join waitlist for {waitlistCandidate.slot.code}
+                      </button>
+                    )}
+                  </div>
+                )}
             </>)}
 
             {selectedSlot && (
@@ -1086,6 +1159,24 @@ export default function App() {
                 price={Math.round((isPeak ? bookingZone.peakRate : bookingZone.hourlyRate) * duration)}
                 priceNote={bundle ? '+ charging by kWh used' : undefined}
                 onConfirm={confirmParking} onClose={() => setSelectedSlot(null)} />
+            )}
+
+            {waitlistEntries.length > 0 && (
+              <div className="card">
+                <h2>My waitlist</h2>
+                {waitlistEntries.map((entry) => (
+                  <div key={entry.id} className="actions">
+                    <span>
+                      <strong>{entry.slotCode}</strong> · {entry.zoneName} —{' '}
+                      {entry.status === 'OFFERED'
+                        ? 'slot is free now, book it from the map!'
+                        : `position ${entry.position} in the queue`}
+                    </span>
+                    <button className="ghost" onClick={() => leaveWaitlist(entry)}>Leave</button>
+                  </div>
+                ))}
+                <p className="muted">When a waitlisted slot frees up (cancel, check-out or no-show release), the first person in the queue is notified first.</p>
+              </div>
             )}
           </section>
         )}

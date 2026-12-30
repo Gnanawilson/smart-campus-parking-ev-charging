@@ -40,12 +40,14 @@ public class BookingService {
     private final VehicleRepository vehicles;
     private final NotificationService notificationService;
     private final AvailabilityEventService availabilityEvents;
+    private final WaitlistService waitlistService;
 
     public BookingService(BookingRepository bookings, ParkingSlotRepository slots,
                           EvChargerRepository chargers, ChargingSessionRepository chargingSessions,
                           UserRepository users, VehicleRepository vehicles,
                           NotificationService notificationService,
-                          AvailabilityEventService availabilityEvents) {
+                          AvailabilityEventService availabilityEvents,
+                          WaitlistService waitlistService) {
         this.bookings = bookings;
         this.slots = slots;
         this.chargers = chargers;
@@ -54,6 +56,7 @@ public class BookingService {
         this.vehicles = vehicles;
         this.notificationService = notificationService;
         this.availabilityEvents = availabilityEvents;
+        this.waitlistService = waitlistService;
     }
 
     @Transactional
@@ -164,6 +167,8 @@ public class BookingService {
             booking = bookings.save(booking);
         }
 
+        // Booking the slot closes my own waitlist entry for it, if any.
+        waitlistService.fulfilFor(user, slot);
         notificationService.notify(user, "Booking confirmed",
                 booking.getBookingCode() + " is confirmed for " + start + ". Show the QR pass at the gate.",
                 "BOOKING");
@@ -257,6 +262,8 @@ public class BookingService {
         if (booking.getSlot() != null && booking.getSlot().getStatus() != Enums.SlotStatus.MAINTENANCE) {
             booking.getSlot().setStatus(Enums.SlotStatus.AVAILABLE);
             slots.save(booking.getSlot());
+            // First person on this slot's waitlist is notified first.
+            waitlistService.offerNextWaiter(booking.getSlot());
         }
         if (booking.getCharger() != null && booking.getCharger().getStatus() != Enums.ChargerStatus.MAINTENANCE) {
             booking.getCharger().setStatus(Enums.ChargerStatus.AVAILABLE);

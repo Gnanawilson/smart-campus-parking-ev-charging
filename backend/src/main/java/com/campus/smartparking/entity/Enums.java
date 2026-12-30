@@ -40,4 +40,6 @@ public final class Enums {
     public enum FaultType {NOT_CHARGING, CONNECTOR_DAMAGE, DISPLAY_ERROR, PAYMENT_ISSUE, OTHER}
 
     public enum FaultStatus {OPEN, RESOLVED}
+
+    public enum WaitlistStatus {WAITING, OFFERED, LEFT, FULFILLED}
 }

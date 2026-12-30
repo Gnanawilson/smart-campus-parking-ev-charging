@@ -162,6 +162,20 @@ CREATE TABLE IF NOT EXISTS charger_fault_reports (
     CONSTRAINT fk_fault_resolved_by FOREIGN KEY (resolved_by_id) REFERENCES users (id)
 ) ENGINE = InnoDB;
 
+CREATE TABLE IF NOT EXISTS waitlist_entries (
+    id         BIGINT      NOT NULL AUTO_INCREMENT,
+    user_id    BIGINT      NOT NULL,
+    slot_id    BIGINT      NOT NULL,
+    status     VARCHAR(20) NOT NULL, -- WAITING / OFFERED / LEFT / FULFILLED
+    created_at DATETIME(6) NOT NULL,
+    offered_at DATETIME(6) NULL,
+    PRIMARY KEY (id),
+    KEY idx_waitlist_slot_status (slot_id, status, created_at),
+    KEY idx_waitlist_user (user_id, status),
+    CONSTRAINT fk_waitlist_user FOREIGN KEY (user_id) REFERENCES users (id),
+    CONSTRAINT fk_waitlist_slot FOREIGN KEY (slot_id) REFERENCES parking_slots (id)
+) ENGINE = InnoDB;
+
 -- ---------------------------------------------------------------------------
 -- Seed data (the backend SeedDataLoader inserts the same demo data, including
 -- BCrypt-hashed demo users, on first start when app.seed.enabled=true).

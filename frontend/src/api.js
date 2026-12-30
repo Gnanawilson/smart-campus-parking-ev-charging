@@ -177,6 +177,13 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) }, 10000);
   },
   myFaultReports() { return request('/api/chargers/fault-reports/my'); },
+  joinWaitlist(slotCode) {
+    return request(`/api/waitlist/${encodeURIComponent(slotCode)}`, { method: 'POST' }, 10000);
+  },
+  myWaitlist() { return request('/api/waitlist/my'); },
+  leaveWaitlist(id) {
+    return request(`/api/waitlist/${id}/leave`, { method: 'POST' }, 10000);
+  },
   adminFaultReports() { return request('/api/admin/fault-reports'); },
   resolveFaultReport(id, note) {
     return request(`/api/admin/fault-reports/${id}/resolve`,

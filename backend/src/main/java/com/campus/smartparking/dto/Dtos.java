@@ -10,6 +10,7 @@ import com.campus.smartparking.entity.EvCharger;
 import com.campus.smartparking.entity.ParkingSlot;
 import com.campus.smartparking.entity.ParkingZone;
 import com.campus.smartparking.entity.Payment;
+import com.campus.smartparking.entity.WaitlistEntry;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -208,6 +209,21 @@ public final class Dtos {
                     r.getResolvedAt(),
                     r.getResolvedBy() != null ? r.getResolvedBy().getCampusId() : null,
                     r.getResolutionNote());
+        }
+    }
+
+    /**
+     * One waitlist entry. {@code position} is the 1-based queue position
+     * while WAITING, and 0 once OFFERED (the slot freed up, your turn).
+     */
+    public record WaitlistEntryResponse(Long id, String slotCode, String zoneName,
+                                        Enums.SlotStatus slotStatus,
+                                        Enums.WaitlistStatus status, int position,
+                                        LocalDateTime createdAt, LocalDateTime offeredAt) {
+        public static WaitlistEntryResponse from(WaitlistEntry entry, int position) {
+            return new WaitlistEntryResponse(entry.getId(), entry.getSlot().getCode(),
+                    entry.getSlot().getZone().getName(), entry.getSlot().getStatus(),
+                    entry.getStatus(), position, entry.getCreatedAt(), entry.getOfferedAt());
         }
     }
 
