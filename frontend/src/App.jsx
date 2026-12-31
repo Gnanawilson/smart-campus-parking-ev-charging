@@ -336,6 +336,12 @@ export default function App() {
   // Wilson 31 Dec: Slot list first (default), Campus map next.
   const [parkingView, setParkingView] = useState('list');
   const [mapNotice, setMapNotice] = useState('');
+  // Wilson 31 Dec: tapping a slot must give feedback where he can see it.
+  // The notice is a floating card pinned to the bottom of the screen (no
+  // scrolling to find it), the tapped bay gets a dark ring, and the seq
+  // counter replays the slide-up/highlight animation on every tap.
+  const [tappedSlotCode, setTappedSlotCode] = useState('');
+  const [mapNoticeSeq, setMapNoticeSeq] = useState(0);
   const [waitlistEntries, setWaitlistEntries] = useState([]);
   const [waitlistCandidate, setWaitlistCandidate] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
@@ -661,30 +667,45 @@ export default function App() {
     setNotifications((prev) => [{ id: Date.now(), title, message, time: 'Just now', read: false, tone }, ...prev]);
   }
 
+  /** Show slot-tap feedback instantly: floating card + tapped-bay ring. */
+  function showMapNotice(message, slot) {
+    setMapNotice(message);
+    setTappedSlotCode(slot?.code || '');
+    setMapNoticeSeq((n) => n + 1);
+  }
+
+  function clearMapNotice() {
+    setMapNotice('');
+    setWaitlistCandidate(null);
+    setTappedSlotCode('');
+  }
+
   function selectSlot(slot, slotZone) {
     // Accessible bays are for permit holders (backend enforces this too):
     // explain on the map instead of failing at confirm time.
     if (slot.type === 'ACCESSIBLE' && !user?.accessiblePermit) {
       setSelectedSlot(null);
-      setMapNotice(`Slot ${slot.code} in ${slotZone.name} is an accessible bay ♿, reserved for users who need it. If you need an accessible bay, switch on "I need an accessible bay" in your Profile first; otherwise please pick a standard green slot.`);
+      setWaitlistCandidate(null);
+      showMapNotice(`Slot ${slot.code} in ${slotZone.name} is an accessible bay ♿, reserved for users who need it. If you need an accessible bay, switch on "I need an accessible bay" in your Profile first; otherwise please pick a standard green slot.`, slot);
       return;
     }
     // A car cannot take a two-wheeler bay (backend enforces this too):
     // explain on the map instead of failing at confirm time.
     if (user?.vehicleNumber && slot.vehicleCategory && slot.vehicleCategory !== user.vehicleCategory) {
       setSelectedSlot(null);
-      setMapNotice(`Slot ${slot.code} in ${slotZone.name} is a ${slot.vehicleCategory === 'TWO_WHEELER' ? 'two-wheeler 🛵' : 'four-wheeler 🚗'} bay and does not fit your saved vehicle (${user.vehicleNumber}). Pick a green ${user.vehicleCategory === 'TWO_WHEELER' ? 'two-wheeler' : 'four-wheeler'} slot.`);
+      setWaitlistCandidate(null);
+      showMapNotice(`Slot ${slot.code} in ${slotZone.name} is a ${slot.vehicleCategory === 'TWO_WHEELER' ? 'two-wheeler 🛵' : 'four-wheeler 🚗'} bay and does not fit your saved vehicle (${user.vehicleNumber}). Pick a green ${user.vehicleCategory === 'TWO_WHEELER' ? 'two-wheeler' : 'four-wheeler'} slot.`, slot);
       return;
     }
     setZoneId(slotZone.id);
-    setMapNotice('');
+    clearMapNotice();
     setSelectedSlot({ ...slot, zoneId: slotZone.id });
   }
 
   /** Tapping a non-green slot on the map explains exactly why it is blocked. */
   function tapUnavailableSlot(slot, slotZone) {
     setSelectedSlot(null);
-    setMapNotice(slotUnavailableReason(slot, slotZone));
+    showMapNotice(slotUnavailableReason(slot, slotZone), slot);
     // Booked/occupied slots can be waitlisted; maintenance slots cannot.
     setWaitlistCandidate(
       slot.status === 'BOOKED' || slot.status === 'OCCUPIED'
@@ -704,16 +725,14 @@ export default function App() {
         id: `demo-${Date.now()}`, slotCode: slot.code, zoneName: slotZone.name,
         slotStatus: slot.status, status: 'WAITING', position: 1
       }, ...prev]);
-      setWaitlistCandidate(null);
-      setMapNotice('');
+      clearMapNotice();
       setToast(`Waitlisted for ${slot.code} · position 1 (demo)`);
       return;
     }
     setBusy(true);
     try {
       const entry = await api.joinWaitlist(slot.code);
-      setWaitlistCandidate(null);
-      setMapNotice('');
+      clearMapNotice();
       setToast(`Waitlisted for ${entry.slotCode} · position ${entry.position} — we will notify you first when it frees`);
       await refreshLive(user.role);
     } catch (error) {
@@ -1091,19 +1110,9 @@ export default function App() {
 
             {parkingView === 'map' && (
               <>
-                <CampusMap zones={zones} prediction={prediction} selectedSlot={selectedSlot}
+                <CampusMap zones={zones} prediction={prediction} selectedSlot={selectedSlot} tappedSlotCode={tappedSlotCode}
                   recommendedSlotCode={recommendation?.available ? recommendation.slotCode : null}
                   onSelect={selectSlot} onUnavailable={tapUnavailableSlot} />
-                {mapNotice && (
-                  <div className="hint amber map-notice" role="status">
-                    <p>{mapNotice}</p>
-                    {waitlistCandidate && (
-                      <button className="primary" disabled={busy} onClick={joinWaitlist}>
-                        Join waitlist for {waitlistCandidate.slot.code}
-                      </button>
-                    )}
-                  </div>
-                )}
                 <PredictionCard prediction={prediction} sourceLabel={predictionSource} />
               </>
             )}
@@ -1131,20 +1140,10 @@ export default function App() {
 
             {visibleZones.map((visibleZone) => (
               <ZoneSection key={visibleZone.id} zone={visibleZone} onlyAvailable={onlyAvailable}
-                selectedSlot={selectedSlot} recommendedSlotCode={recommendation?.available ? recommendation.slotCode : null}
+                selectedSlot={selectedSlot} tappedSlotCode={tappedSlotCode} recommendedSlotCode={recommendation?.available ? recommendation.slotCode : null}
                 onSelect={(slot) => selectSlot(slot, visibleZone)}
                 onUnavailable={(slot) => tapUnavailableSlot(slot, visibleZone)} />
             ))}
-            {mapNotice && (
-                  <div className="hint amber map-notice" role="status">
-                    <p>{mapNotice}</p>
-                    {waitlistCandidate && (
-                      <button className="primary" disabled={busy} onClick={joinWaitlist}>
-                        Join waitlist for {waitlistCandidate.slot.code}
-                      </button>
-                    )}
-                  </div>
-                )}
             </>)}
 
             {selectedSlot && (
@@ -1177,6 +1176,19 @@ export default function App() {
                   </div>
                 ))}
                 <p className="muted">When a waitlisted slot frees up (cancel, check-out or no-show release), the first person in the queue is notified first.</p>
+              </div>
+            )}
+            {mapNotice && (
+              <div key={mapNoticeSeq} className="map-notice-float" role="status" aria-live="polite">
+                <p>{mapNotice}</p>
+                <div className="map-notice-actions">
+                  {waitlistCandidate && (
+                    <button className="primary" disabled={busy} onClick={joinWaitlist}>
+                      Join waitlist for {waitlistCandidate.slot.code}
+                    </button>
+                  )}
+                  <button className="ghost" onClick={clearMapNotice}>Close</button>
+                </div>
               </div>
             )}
           </section>
@@ -1813,7 +1825,7 @@ function RecommendationCard({ recommendation, mode, backendLive, onBook, compact
 }
 
 /** One zone's slot grid, used for both the All-zones and single-zone views. */
-function ZoneSection({ zone, onlyAvailable, selectedSlot, recommendedSlotCode, onSelect, onUnavailable }) {
+function ZoneSection({ zone, onlyAvailable, selectedSlot, tappedSlotCode, recommendedSlotCode, onSelect, onUnavailable }) {
   const stats = zoneStats(zone);
   const visibleSlots = zone.slots.filter((slot) => !onlyAvailable || slot.status === 'AVAILABLE');
   return (
@@ -1841,7 +1853,7 @@ function ZoneSection({ zone, onlyAvailable, selectedSlot, recommendedSlotCode, o
         <div className="slot-grid">
           {visibleSlots.map((slot) => (
             <button key={slot.code}
-              className={`slot ${slot.status.toLowerCase()} ${selectedSlot?.code === slot.code ? 'selected' : ''} ${recommendedSlotCode === slot.code ? 'recommended' : ''}`}
+              className={`slot ${slot.status.toLowerCase()} ${selectedSlot?.code === slot.code ? 'selected' : ''} ${tappedSlotCode === slot.code ? 'tapped' : ''} ${recommendedSlotCode === slot.code ? 'recommended' : ''}`}
               aria-label={`Slot ${slot.code}, ${slot.status.toLowerCase()}`}
               onClick={() => (slot.status === 'AVAILABLE' ? onSelect(slot) : onUnavailable(slot))}>
               <strong>{recommendedSlotCode === slot.code ? '⭐ ' : ''}{slot.type === 'EV' ? '⚡ ' : slot.type === 'ACCESSIBLE' ? '♿ ' : ''}{slot.code}</strong>
@@ -1871,7 +1883,7 @@ const MAP_LAYOUT = [
   { code: 'HOSTEL', area: 'hostel', icon: '🏠', building: 'Hostel blocks' }
 ];
 
-function CampusMap({ zones, prediction, selectedSlot, recommendedSlotCode, onSelect, onUnavailable }) {
+function CampusMap({ zones, prediction, selectedSlot, tappedSlotCode, recommendedSlotCode, onSelect, onUnavailable }) {
   const byCode = Object.fromEntries(zones.map((z) => [z.code, z]));
   // Place by zone code; if a code ever changes on the backend, fall back to
   // zone order so the bays still render instead of an empty map.
@@ -1921,7 +1933,7 @@ function CampusMap({ zones, prediction, selectedSlot, recommendedSlotCode, onSel
               <div className="map-slots">
                 {zone.slots.map((slot) => (
                   <button key={slot.code} type="button"
-                    className={`map-slot ${slot.status.toLowerCase()} ${selectedSlot?.code === slot.code ? 'selected' : ''} ${recommendedSlotCode === slot.code ? 'recommended' : ''}`}
+                    className={`map-slot ${slot.status.toLowerCase()} ${selectedSlot?.code === slot.code ? 'selected' : ''} ${tappedSlotCode === slot.code ? 'tapped' : ''} ${recommendedSlotCode === slot.code ? 'recommended' : ''}`}
                     title={`${slot.code} · ${slot.status}${slot.type !== 'STANDARD' ? ` · ${slot.type}` : ''}`}
                     aria-label={`Slot ${slot.code} in ${zone.name}, ${slot.status.toLowerCase()}${slot.type === 'EV' ? ', EV bay' : slot.type === 'ACCESSIBLE' ? ', accessible bay' : ''}`}
                     onClick={() => (slot.status === 'AVAILABLE' ? onSelect(slot, zone) : onUnavailable(slot, zone))}>
