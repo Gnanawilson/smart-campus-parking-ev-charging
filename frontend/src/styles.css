@@ -26,7 +26,7 @@ p { margin: .25rem 0; line-height: 1.5; }
 small { color: var(--muted); }
 .muted { color: var(--muted); }
 
-.shell { max-width: 1120px; margin: 0 auto; padding: 16px 16px 40px; }
+.shell { max-width: 1120px; margin: 0 auto; padding: 16px 16px 150px; }
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0 14px; }
 .brand, .user-chip { display: flex; align-items: center; gap: 12px; }
 .brand small, .user-chip small { display: block; }
@@ -62,6 +62,7 @@ main { padding-top: 22px; }
 .primary:disabled { opacity: .45; cursor: not-allowed; }
 .primary.big { padding: 13px 24px; }
 .primary.small, .ghost.small { padding: 8px 12px; }
+.ghost:disabled { opacity: .45; cursor: not-allowed; }
 .ghost { background: #fff; color: var(--green-900); border: 1px solid var(--border); border-radius: 12px; padding: 10px 16px; font-weight: 650; }
 .ghost.light { background: transparent; color: #fff; border-color: rgba(255,255,255,.5); }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
@@ -103,7 +104,9 @@ main { padding-top: 22px; }
 .progress { height: 9px; background: #e5efe8; border-radius: 999px; overflow: hidden; margin: 8px 0 4px; }
 .progress span { display: block; height: 100%; background: linear-gradient(90deg, var(--green-500), #37d67a); border-radius: inherit; }
 
-.sheet { margin-top: 16px; border-color: var(--green-500); }
+.sheet { margin-top: 16px; border-color: var(--green-500); scroll-margin-top: 84px; animation: sheet-in .35s ease-out; box-shadow: 0 0 0 3px var(--green-100), 0 14px 34px rgba(6,61,46,.14); }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin: 12px 0; }
 label { display: flex; flex-direction: column; gap: 7px; font-weight: 650; }
 input, select { border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: #fff; color: var(--ink); width: 100%; }
@@ -146,7 +149,21 @@ input:focus, select:focus { outline: 3px solid var(--green-100); border-color: v
 .demo-ids button { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 7px 11px; font-weight: 650; }
 
 footer { text-align: center; color: var(--muted); padding: 28px 0 6px; font-size: .9rem; }
-.toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--green-900); color: #fff; padding: 13px 18px; border-radius: 999px; box-shadow: 0 14px 34px rgba(0,0,0,.25); z-index: 20; max-width: calc(100vw - 32px); text-align: center; font-weight: 650; }
+/* Result toasts (31 Dec UX audit): pinned to the TOP, stacked and
+   colour-coded, so they can never hide behind the bottom floating
+   slot card or the sticky tabs. */
+.toast-stack { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 80; width: min(580px, calc(100vw - 28px)); display: grid; gap: 8px; }
+.toast { display: flex; align-items: flex-start; gap: 12px; background: var(--green-900); color: #fff; padding: 13px 16px; border-radius: 16px; box-shadow: 0 16px 38px rgba(0,0,0,.3); font-weight: 650; animation: toast-in .3s ease-out; }
+.toast span { flex: 1; line-height: 1.45; }
+.toast button { border: 0; background: rgba(255,255,255,.18); color: inherit; border-radius: 999px; width: 26px; height: 26px; flex: 0 0 26px; font-weight: 800; line-height: 1; }
+.toast.success { background: var(--green-700); }
+.toast.error { background: var(--red); }
+.toast.warn { background: #f5c542; color: #4a3400; }
+.toast.warn button { background: rgba(0,0,0,.12); }
+.toast.info { background: var(--blue); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-16px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+@media (max-width: 760px) { .toast-stack { top: 8px; width: calc(100vw - 16px); } .toast { padding: 12px 13px; font-size: .94rem; } }
 
 @media (max-width: 760px) {
   .login-page { grid-template-columns: 1fr; align-items: start; }

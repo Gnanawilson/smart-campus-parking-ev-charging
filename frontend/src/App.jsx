@@ -351,8 +351,18 @@ export default function App() {
   const [startTime, setStartTime] = useState('09:00');
   const [duration, setDuration] = useState(4);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
-  const [toast, setToast] = useState('');
+  // Single feedback system (31 Dec UX audit): every action result is a
+  // toast pinned to the TOP of the screen, stacked, colour-coded
+  // (green success / red error / amber warning / blue info), with a close
+  // button. Top placement means a toast can never hide behind the
+  // bottom floating slot card again (Wilson's screenshot bug).
+  const [toasts, setToasts] = useState([]);
   const [busy, setBusy] = useState(false);
+  // Which exact action is running, so its button can say "Joining…" /
+  // "Checking in…" instead of silently greying out.
+  const [busyAction, setBusyAction] = useState('');
+  const toastTimers = useRef({});
+  const waitlistRef = useRef([]);
   const [updatedAt, setUpdatedAt] = useState(new Date());
   // True while the real-time availability stream (SSE) is connected.
   const [streamLive, setStreamLive] = useState(false);
@@ -362,6 +372,30 @@ export default function App() {
   selectedSlotRef.current = selectedSlot;
 
   const backendLive = mode === 'live' && connected;
+
+  /**
+   * Show one result toast at the top of the screen. Tone is inferred from
+   * the wording when not given, so an error never looks like a success.
+   * Passing the same key replaces that toast (e.g. "Joining…" -> result),
+   * and identical messages never stack twice.
+   */
+  function showToast(message, tone, key) {
+    if (!message) return;
+    const inferred = tone || (
+      /unreachable|NOT |failed|could not|connection lost/i.test(message) ? 'error'
+      : /already|just taken|less than|not reachable|describe|valid campus/i.test(message) ? 'warn'
+      : 'success');
+    const id = key || `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev.filter((t) => t.id !== id && t.message !== message),
+      { id, message, tone: inferred }].slice(-3));
+    clearTimeout(toastTimers.current[id]);
+    toastTimers.current[id] = setTimeout(
+      () => setToasts((prev) => prev.filter((t) => t.id !== id)), 7000);
+  }
+  function dismissToast(id) {
+    clearTimeout(toastTimers.current[id]);
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }
   const zone = zones.find((z) => z.id === zoneId) || zones[0];
   const totals = useMemo(() => zones.reduce((acc, z) => {
     const s = zoneStats(z);
@@ -386,11 +420,21 @@ export default function App() {
   const isPeak = Number(startTime.slice(0, 2)) >= 9 && Number(startTime.slice(0, 2)) < 11;
   const isSolar = Number(startTime.slice(0, 2)) >= 11 && Number(startTime.slice(0, 2)) < 15;
 
+  // Changing tab always starts at the top of the new page (no landing
+  // mid-list after booking) and clears any stale floating slot card.
   useEffect(() => {
-    if (!toast) return undefined;
-    const t = setTimeout(() => setToast(''), 5000);
-    return () => clearTimeout(t);
-  }, [toast]);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (view !== 'parking') { setMapNotice(''); setWaitlistCandidate(null); setTappedSlotCode(''); }
+  }, [view]);
+
+  // Opening a sheet (pay / fault report) scrolls it into view — the user
+  // tapped a button possibly far below where the sheet renders.
+  useEffect(() => {
+    if (payTarget) document.getElementById('pay-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [payTarget]);
+  useEffect(() => {
+    if (faultCharger) document.getElementById('fault-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [faultCharger]);
 
   /** Pull every live dataset from the backend and replace demo data with it. */
   const refreshLive = useCallback(async (role) => {
@@ -430,7 +474,7 @@ export default function App() {
           const fresh = mapped.flatMap((z) => z.slots).find((slot) => slot.code === picked.code);
           if (fresh && fresh.status !== 'AVAILABLE') {
             setSelectedSlot(null);
-            setToast(`Slot ${picked.code} was just taken — pick another free slot`);
+            showToast(`Slot ${picked.code} was just taken — pick another free slot`);
           }
         }
       }
@@ -445,7 +489,18 @@ export default function App() {
       if (key === 'prediction' && value) setLivePrediction(value);
       if (key === 'green' && value) setGreenSummary(value);
       if (key === 'faults' && Array.isArray(value)) setFaultReports(value);
-      if (key === 'waitlist' && Array.isArray(value)) setWaitlistEntries(value);
+      if (key === 'waitlist' && Array.isArray(value)) {
+        // A waitlisted slot freeing up must be impossible to miss: toast it
+        // the moment a refresh first sees the OFFERED state.
+        value.forEach((entry) => {
+          const before = waitlistRef.current.find((e) => e.id === entry.id);
+          if (entry.status === 'OFFERED' && before?.status !== 'OFFERED') {
+            showToast(`🎉 Slot ${entry.slotCode} is free now — you are first in the waitlist. Book it from Parking before someone else does!`, 'success', `offered-${entry.id}`);
+          }
+        });
+        waitlistRef.current = value;
+        setWaitlistEntries(value);
+      }
       if (key === 'adminFaults' && Array.isArray(value)) setAdminFaultReports(value);
     });
     setConnected(!anyUnreachable);
@@ -522,7 +577,7 @@ export default function App() {
     const id = campusId.trim().toUpperCase();
     const role = roleFromId(id);
     if (!role) {
-      setToast('Use a valid campus ID: STU-…, STF-… or ADM-…');
+      showToast('Use a valid campus ID: STU-…, STF-… or ADM-…');
       return;
     }
     setBusy(true);
@@ -543,7 +598,7 @@ export default function App() {
       setZoneFilter('ALL');
       setSelectedSlot(null);
       setView(result.user.role === 'ADMIN' ? 'admin' : 'home');
-      setToast(`Welcome back, ${result.user.fullName} — live backend connected`);
+      showToast(`Welcome back, ${result.user.fullName} — live backend connected`);
       await refreshLive(result.user.role);
     } catch (error) {
       if (error instanceof ApiError && error.unreachable) {
@@ -561,11 +616,11 @@ export default function App() {
           greenPoints: 120, wallet: 500
         });
         setView(role === 'ADMIN' ? 'admin' : 'home');
-        setToast('Backend not reachable — demo mode. Start the backend on :8080 for live data.');
+        showToast('Backend not reachable — demo mode. Start the backend on :8080 for live data.');
       } else {
         // Backend answered with an error (e.g. wrong password): show it,
         // never mask it by silently logging into demo data.
-        setToast(error.message || 'Login failed');
+        showToast(error.message || 'Login failed');
       }
     } finally {
       setBusy(false);
@@ -591,15 +646,15 @@ export default function App() {
       setZoneFilter('ALL');
       setSelectedSlot(null);
       setView('profile');
-      setToast(`Account created — welcome, ${result.user.fullName}. This is your profile.`);
+      showToast(`Account created — welcome, ${result.user.fullName}. This is your profile.`);
       await refreshLive(result.user.role);
     } catch (error) {
       // Registration never falls back to demo: a duplicate campus ID, a
       // validation error, or a down backend must be shown exactly as-is.
       if (error instanceof ApiError && error.unreachable) {
-        setToast('Backend not reachable — account was NOT created. Start the backend on :8080, then register again.');
+        showToast('Backend not reachable — account was NOT created. Start the backend on :8080, then register again.');
       } else {
-        setToast(error.message || 'Registration failed');
+        showToast(error.message || 'Registration failed');
       }
     } finally {
       setBusy(false);
@@ -620,7 +675,7 @@ export default function App() {
           ? `${payload.vehicleNumber}${payload.vehicleModel ? ` · ${payload.vehicleModel}` : ''}`
           : '—'
       }));
-      setToast('Demo mode — profile updated on screen only, not saved. Login with the backend running to save it.');
+      showToast('Demo mode — profile updated on screen only, not saved. Login with the backend running to save it.');
       return true;
     }
     setBusy(true);
@@ -628,12 +683,12 @@ export default function App() {
       const updated = await api.updateProfile(payload);
       setUser((prev) => ({ ...prev, ...mapUser(updated) }));
       setConnected(true);
-      setToast('Profile saved to the backend database.');
+      showToast(`✅ Profile saved${payload.accessiblePermit ? ' — accessible bay ♿ is ON for your account' : ''}.`);
       // Vehicle may have changed: recompute the smart recommendation.
       refreshLive(updated.role);
       return true;
     } catch (error) {
-      setToast(error.unreachable
+      showToast(error.unreachable
         ? 'Backend unreachable — profile was NOT saved. Check the backend and retry.'
         : error.message);
       return false;
@@ -644,6 +699,8 @@ export default function App() {
 
   function handleLogout() {
     api.logout();
+    setToasts([]); clearMapNotice(); setSelectedSlot(null); setSelectedCharger(null);
+    setPayTarget(null); setFaultCharger(null);
     setUser(null);
     setMode(null);
     setConnected(false);
@@ -661,6 +718,7 @@ export default function App() {
     setZoneFilter('ALL');
     setSelectedSlot(null);
     setView('home');
+    showToast('Logged out. See you soon!', 'info');
   }
 
   function notify(title, message, tone = 'green') {
@@ -712,48 +770,63 @@ export default function App() {
         ? { slot, zone: slotZone } : null);
   }
 
-  /** Join the tapped slot's waitlist queue (live backend or demo-local). */
+  /** Join the tapped slot's waitlist queue (live backend or demo-local).
+   *  Wilson 31 Dec: the floating card must disappear the moment Join is
+   *  tapped and the result must be clearly visible — so the card closes
+   *  first, a "Joining…" toast shows at the top, and that same toast is
+   *  replaced by the position result (or the error). Nothing overlaps. */
   async function joinWaitlist() {
     if (!waitlistCandidate || busy) return;
     const { slot, zone: slotZone } = waitlistCandidate;
+    clearMapNotice();
     if (mode !== 'live') {
       if (waitlistEntries.some((e) => e.slotCode === slot.code)) {
-        setToast(`You are already on the waitlist for ${slot.code} (demo)`);
+        showToast(`You are already on the waitlist for ${slot.code} — see My waitlist on the Parking page (demo)`, 'warn', 'waitlist-join');
         return;
       }
-      setWaitlistEntries((prev) => [{
+      const entry = {
         id: `demo-${Date.now()}`, slotCode: slot.code, zoneName: slotZone.name,
         slotStatus: slot.status, status: 'WAITING', position: 1
-      }, ...prev]);
-      clearMapNotice();
-      setToast(`Waitlisted for ${slot.code} · position 1 (demo)`);
+      };
+      setWaitlistEntries((prev) => [entry, ...prev]);
+      waitlistRef.current = [entry, ...waitlistRef.current];
+      showToast(`✅ You're #1 in the waitlist for ${slot.code} — we'll notify you first when it frees (demo)`, 'success', 'waitlist-join');
       return;
     }
-    setBusy(true);
+    setBusy(true); setBusyAction('waitlist-join');
+    showToast(`Joining the waitlist for ${slot.code}…`, 'info', 'waitlist-join');
     try {
       const entry = await api.joinWaitlist(slot.code);
-      clearMapNotice();
-      setToast(`Waitlisted for ${entry.slotCode} · position ${entry.position} — we will notify you first when it frees`);
+      showToast(`✅ You're #${entry.position} in the waitlist for ${entry.slotCode} — we'll notify you first when it frees. See My waitlist below.`, 'success', 'waitlist-join');
       await refreshLive(user.role);
     } catch (error) {
-      setToast(error.message || 'Could not join the waitlist');
+      showToast(error.unreachable
+        ? 'Backend unreachable — you were NOT added to the waitlist. Tap the slot and try again.'
+        : `${error.message || 'Could not join the waitlist'} — tap the slot to try again.`, 'error', 'waitlist-join');
     } finally {
-      setBusy(false);
+      setBusy(false); setBusyAction('');
     }
   }
 
   async function leaveWaitlist(entry) {
+    if (busy) return;
     if (mode !== 'live') {
       setWaitlistEntries((prev) => prev.filter((e) => e.id !== entry.id));
-      setToast(`Left the waitlist for ${entry.slotCode} (demo)`);
+      waitlistRef.current = waitlistRef.current.filter((e) => e.id !== entry.id);
+      showToast(`Left the waitlist for ${entry.slotCode} (demo)`);
       return;
     }
+    setBusy(true); setBusyAction(`leave-${entry.id}`);
     try {
       await api.leaveWaitlist(entry.id);
-      setToast(`Left the waitlist for ${entry.slotCode}`);
+      setWaitlistEntries((prev) => prev.filter((e) => e.id !== entry.id));
+      waitlistRef.current = waitlistRef.current.filter((e) => e.id !== entry.id);
+      showToast(`Left the waitlist for ${entry.slotCode}`);
       await refreshLive(user.role);
     } catch (error) {
-      setToast(error.message || 'Could not leave the waitlist');
+      showToast(error.unreachable ? 'Backend unreachable — still on the waitlist. Try again.' : (error.message || 'Could not leave the waitlist'), 'error');
+    } finally {
+      setBusy(false); setBusyAction('');
     }
   }
 
@@ -763,7 +836,7 @@ export default function App() {
     const recZone = zones.find((z) => z.id === rec.zoneId);
     const recSlot = recZone?.slots.find((s) => s.code === rec.slotCode);
     if (!recZone || !recSlot || recSlot.status !== 'AVAILABLE') {
-      setToast('That recommended slot was just taken. Refreshing availability…');
+      showToast('That recommended slot was just taken. Refreshing availability…');
       if (mode === 'live') refreshLive(user.role);
       return;
     }
@@ -781,7 +854,7 @@ export default function App() {
     const amount = Math.round(rate * duration + (bundleCharger ? chargeKwh * bundleCharger.pricePerKwh : 0));
 
     if (mode === 'live') {
-      setBusy(true);
+      setBusy(true); setBusyAction('book-parking');
       try {
         const created = await api.createBooking({
           type: bundleCharger ? 'BUNDLE' : 'PARKING',
@@ -792,13 +865,13 @@ export default function App() {
         });
         setSelectedSlot(null);
         setView('bookings');
-        setToast(`Booked ${selectedSlot.code} · ${money(created.amount)} · ${created.bookingCode}`);
+        showToast(`✅ Booked ${selectedSlot.code} · ${money(created.amount)} · ${created.bookingCode} — your QR pass is below. Pay or check in from here.`);
         await refreshLive(user.role);
       } catch (error) {
-        setToast(error.unreachable ? 'Backend unreachable — booking not saved. Check the backend and retry.' : error.message);
+        showToast(error.unreachable ? 'Backend unreachable — booking not saved. Check the backend and retry.' : error.message);
         await refreshLive(user.role);
       } finally {
-        setBusy(false);
+        setBusy(false); setBusyAction('');
       }
       return;
     }
@@ -830,7 +903,7 @@ export default function App() {
     notify('Booking confirmed', `${booking.title} is reserved for ${booking.time}. Show the QR pass at the gate.`);
     setSelectedSlot(null);
     setView('bookings');
-    setToast(`Booked ${selectedSlot.code} · ${money(amount)} (demo)`);
+    showToast(`Booked ${selectedSlot.code} · ${money(amount)} (demo)`);
   }
 
   async function confirmCharging() {
@@ -840,7 +913,7 @@ export default function App() {
     const points = isSolar ? 60 : 25;
 
     if (mode === 'live') {
-      setBusy(true);
+      setBusy(true); setBusyAction('book-ev');
       try {
         const created = await api.createBooking({
           type: 'EV', chargerCode: selectedCharger.code,
@@ -848,13 +921,13 @@ export default function App() {
         });
         setSelectedCharger(null);
         setView('bookings');
-        setToast(`Charger ${selectedCharger.code} booked · ${money(created.amount)} · ${created.bookingCode}`);
+        showToast(`✅ Charger ${selectedCharger.code} booked · ${money(created.amount)} · ${created.bookingCode} — start charging from EV Charge when you plug in.`);
         await refreshLive(user.role);
       } catch (error) {
-        setToast(error.unreachable ? 'Backend unreachable — booking not saved. Check the backend and retry.' : error.message);
+        showToast(error.unreachable ? 'Backend unreachable — booking not saved. Check the backend and retry.' : error.message);
         await refreshLive(user.role);
       } finally {
-        setBusy(false);
+        setBusy(false); setBusyAction('');
       }
       return;
     }
@@ -878,7 +951,7 @@ export default function App() {
     notify('Charger booked', `${selectedCharger.code} at ${selectedCharger.zone} is reserved. You will earn ${points} Green Points.`);
     setSelectedCharger(null);
     setView('bookings');
-    setToast(`Charger ${selectedCharger.code} booked · ${money(amount)} (demo)`);
+    showToast(`Charger ${selectedCharger.code} booked · ${money(amount)} (demo)`);
   }
 
   /**
@@ -889,17 +962,17 @@ export default function App() {
   async function chargingAction(session, action) {
     if (busy) return;
     if (mode === 'live' && session.bookingId) {
-      setBusy(true);
+      setBusy(true); setBusyAction(`charge-${session.id}-${action}`);
       try {
         const updated = await api.chargingAction(session.bookingId, action);
-        setToast(action === 'start'
+        showToast(action === 'start'
           ? `Charging started on ${updated.chargerCode} · est. ${Number(updated.energyKwh).toFixed(1)} kWh`
-          : `Charging complete · ${Number(updated.energyKwh).toFixed(2)} kWh · ${money(updated.cost)}`);
+          : `✅ Charging complete · ${Number(updated.energyKwh).toFixed(2)} kWh delivered · bill ${money(updated.cost)} — pay it from My Bookings.`);
         await refreshLive(user.role);
       } catch (error) {
-        setToast(error.unreachable ? 'Backend unreachable — session not changed.' : error.message);
+        showToast(error.unreachable ? 'Backend unreachable — session not changed.' : error.message);
       } finally {
-        setBusy(false);
+        setBusy(false); setBusyAction('');
       }
       return;
     }
@@ -916,7 +989,7 @@ export default function App() {
     }));
     setChargers((prev) => prev.map((c) => c.code === session.chargerCode
       ? { ...c, status: action === 'start' ? 'CHARGING' : 'AVAILABLE' } : c));
-    setToast(action === 'start'
+    showToast(action === 'start'
       ? `Charging started on ${session.chargerCode} (demo)`
       : `Charging stopped on ${session.chargerCode} (demo)`);
   }
@@ -927,18 +1000,18 @@ export default function App() {
    */
   async function submitFaultReport() {
     if (!faultCharger || busy) return;
-    if (!faultDescription.trim()) { setToast('Describe the fault in one line'); return; }
+    if (!faultDescription.trim()) { showToast('Describe the fault in one line first', 'warn'); document.getElementById('fault-description')?.focus(); return; }
     if (mode === 'live') {
-      setBusy(true);
+      setBusy(true); setBusyAction('fault-submit');
       try {
         const created = await api.reportChargerFault(faultCharger.code,
           { faultType, description: faultDescription.trim() });
-        setToast(`Fault reported for ${created.chargerCode} · charger is now ${created.chargerStatus}`);
+        showToast(`Fault reported for ${created.chargerCode} · charger is now ${created.chargerStatus}`);
         setFaultCharger(null); setFaultDescription('');
         await refreshLive(user.role);
       } catch (error) {
-        setToast(error.unreachable ? 'Backend unreachable — fault NOT reported.' : error.message);
-      } finally { setBusy(false); }
+        showToast(error.unreachable ? 'Backend unreachable — fault NOT reported.' : error.message);
+      } finally { setBusy(false); setBusyAction(''); }
       return;
     }
     const report = {
@@ -952,7 +1025,7 @@ export default function App() {
     setChargers((prev) => prev.map((c) => c.code === faultCharger.code && c.status === 'AVAILABLE'
       ? { ...c, status: 'MAINTENANCE' } : c));
     notify('Fault report received', `${faultCharger.code} fault reported (demo). Admin will check it.`, 'amber');
-    setToast(`Fault reported for ${faultCharger.code} (demo)`);
+    showToast(`Fault reported for ${faultCharger.code} (demo)`);
     setFaultCharger(null); setFaultDescription('');
   }
 
@@ -960,14 +1033,14 @@ export default function App() {
   async function resolveFault(report) {
     if (busy) return;
     if (mode === 'live') {
-      setBusy(true);
+      setBusy(true); setBusyAction(`fault-${report.id}`);
       try {
         const resolved = await api.resolveFaultReport(report.id, 'Maintenance completed');
-        setToast(`${resolved.chargerCode} fault resolved · charger is now ${resolved.chargerStatus}`);
+        showToast(`${resolved.chargerCode} fault resolved · charger is now ${resolved.chargerStatus}`);
         await refreshLive(user.role);
       } catch (error) {
-        setToast(error.unreachable ? 'Backend unreachable — not resolved.' : error.message);
-      } finally { setBusy(false); }
+        showToast(error.unreachable ? 'Backend unreachable — not resolved.' : error.message);
+      } finally { setBusy(false); setBusyAction(''); }
       return;
     }
     const stillOpen = adminFaultReports.some((r) => r.id !== report.id
@@ -980,7 +1053,7 @@ export default function App() {
       setChargers((prev) => prev.map((c) => c.code === report.chargerCode && c.status === 'MAINTENANCE'
         ? { ...c, status: 'AVAILABLE' } : c));
     }
-    setToast(`${report.chargerCode} fault resolved (demo)`);
+    showToast(`${report.chargerCode} fault resolved (demo)`);
   }
 
   /**
@@ -994,20 +1067,28 @@ export default function App() {
     const booking = payTarget;
     const due = booking.totalDue ?? booking.amount;
     if (mode === 'live' && booking.serverId) {
-      setBusy(true);
+      setBusy(true); setBusyAction('pay');
       try {
         const paid = await api.payBooking(booking.serverId, payMethod);
         setPayTarget(null);
-        setToast(`Paid ${money(paid.amount)} for ${paid.bookingCode} · ${paid.transactionId}`);
+        showToast(`✅ Paid ${money(paid.amount)} for ${paid.bookingCode} · ${paid.transactionId} — receipt is in Payment history below.`);
         await refreshLive(user.role);
       } catch (error) {
-        setToast(error.unreachable ? 'Backend unreachable — payment NOT saved.' : error.message);
-        if (!error.unreachable) { setPayTarget(null); await refreshLive(user.role); }
-      } finally { setBusy(false); }
+        if (error.status === 409) {
+          // Already paid (double tap / second window): close the sheet,
+          // refresh so the PAID pill shows, and say so clearly.
+          setPayTarget(null);
+          showToast('Already paid for this booking — you were not charged again. See the PAID receipt below.', 'warn');
+          await refreshLive(user.role);
+        } else {
+          // Keep the sheet open so the user can retry / change method.
+          showToast(error.unreachable ? 'Backend unreachable — payment NOT saved. Check the backend and tap Pay again.' : `${error.message} — payment not saved, try again.`, 'error');
+        }
+      } finally { setBusy(false); setBusyAction(''); }
       return;
     }
     if (payMethod === 'WALLET' && user.wallet < due) {
-      setToast(`Wallet balance ${money(user.wallet)} is less than ${money(due)} — pick UPI or card (demo)`);
+      showToast(`Wallet balance ${money(user.wallet)} is less than ${money(due)} — pick UPI or card (demo)`);
       return;
     }
     const payment = {
@@ -1020,37 +1101,47 @@ export default function App() {
     if (payMethod === 'WALLET') setUser((prev) => ({ ...prev, wallet: prev.wallet - due }));
     notify('Payment successful', `${money(due)} paid for ${booking.id} via ${paymentMethodLabel(payMethod)} (demo).`, 'amber');
     setPayTarget(null);
-    setToast(`Paid ${money(due)} for ${booking.id} (demo) · ${payment.transactionId}`);
+    showToast(`Paid ${money(due)} for ${booking.id} (demo) · ${payment.transactionId}`);
   }
 
   async function updateBooking(booking, action, status, message) {
-    if (mode === 'live' && booking.serverId) {
-      setBusy(true);
-      try {
+    if (busy) return;
+    setBusy(true); setBusyAction(`booking-${booking.id}-${action}`);
+    try {
+      if (mode === 'live' && booking.serverId) {
         const updated = await api.bookingAction(booking.serverId, action);
         setBookings((prev) => prev.map((b) => (b.serverId === booking.serverId ? mapBooking(updated) : b)));
-        setToast(message);
+        showToast(`✅ ${message}`);
         await refreshLive(user.role);
-      } catch (error) {
-        setToast(error.unreachable ? 'Backend unreachable — change not saved.' : error.message);
-      } finally {
-        setBusy(false);
+        return;
       }
-      return;
+      setBookings((prev) => prev.map((b) => b.id === booking.id ? { ...b, status } : b));
+      if (message) notify('Booking update', message, 'blue');
+      showToast(`✅ ${message || `Booking ${status.toLowerCase()}`} (demo)`);
+    } catch (error) {
+      showToast(error.unreachable ? 'Backend unreachable — change not saved. Try again.' : error.message, 'error');
+    } finally {
+      setBusy(false); setBusyAction('');
     }
-    setBookings((prev) => prev.map((b) => b.id === booking.id ? { ...b, status } : b));
-    if (message) notify('Booking update', message, 'blue');
-    setToast(message || `Booking ${status.toLowerCase()}`);
   }
 
   async function markAllRead() {
+    if (busy) return;
+    if (unread === 0) { showToast('All notifications are already read', 'info'); return; }
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    if (mode === 'live') {
-      try { await api.markAllNotificationsRead(); } catch { /* keep local state; next poll resyncs */ }
+    if (mode !== 'live') { showToast('✅ All notifications marked read (demo)'); return; }
+    setBusy(true); setBusyAction('mark-read');
+    try {
+      await api.markAllNotificationsRead();
+      showToast('✅ All notifications marked read');
+    } catch {
+      showToast('Could not save read status on the backend — it may reappear on refresh.', 'warn');
+    } finally {
+      setBusy(false); setBusyAction('');
     }
   }
 
-  if (!user) return <Login onLogin={handleLogin} onRegister={handleRegister} toast={toast} busy={busy} />;
+  if (!user) return <Login onLogin={handleLogin} onRegister={handleRegister} toasts={toasts} onDismissToast={dismissToast} busy={busy} />;
 
   const tabs = [
     ['home', 'Home'], ['parking', 'Parking'], ['ev', 'EV Charge'],
@@ -1096,16 +1187,16 @@ export default function App() {
               <label className="toggle"><input type="checkbox" checked={onlyAvailable} onChange={(e) => setOnlyAvailable(e.target.checked)} /> Available only</label>
             </div>
 
-            <RecommendationCard recommendation={recommendation} mode={mode} backendLive={backendLive}
+            <RecommendationCard recommendation={recommendation} mode={mode} backendLive={backendLive} busy={busy}
               onBook={bookRecommended} />
 
             <div className="view-toggle" role="tablist" aria-label="Parking view">
               <button role="tab" aria-selected={parkingView === 'list'}
                 className={parkingView === 'list' ? 'active' : ''}
-                onClick={() => setParkingView('list')}>☰ Slot list</button>
+                onClick={() => { setParkingView('list'); clearMapNotice(); }}>☰ Slot list</button>
               <button role="tab" aria-selected={parkingView === 'map'}
                 className={parkingView === 'map' ? 'active' : ''}
-                onClick={() => setParkingView('map')}>🗺️ Campus map</button>
+                onClick={() => { setParkingView('map'); clearMapNotice(); }}>🗺️ Campus map</button>
             </div>
 
             {parkingView === 'map' && (
@@ -1121,7 +1212,7 @@ export default function App() {
             <div className="zone-tabs" role="tablist" aria-label="Filter by zone">
               <button role="tab" aria-selected={zoneFilter === 'ALL'}
                 className={zoneFilter === 'ALL' ? 'active' : ''}
-                onClick={() => { setZoneFilter('ALL'); setSelectedSlot(null); }}>
+                onClick={() => { setZoneFilter('ALL'); setSelectedSlot(null); clearMapNotice(); }}>
                 <strong>All zones</strong>
                 <small>{totals.available}/{totals.total} free</small>
               </button>
@@ -1130,7 +1221,7 @@ export default function App() {
                 return (
                   <button key={z.id} role="tab" aria-selected={zoneFilter === z.id}
                     className={zoneFilter === z.id ? 'active' : ''}
-                    onClick={() => { setZoneFilter(z.id); setZoneId(z.id); setSelectedSlot(null); }}>
+                    onClick={() => { setZoneFilter(z.id); setZoneId(z.id); setSelectedSlot(null); clearMapNotice(); }}>
                     <strong>{z.name}</strong>
                     <small>{stats.available}/{stats.total} free · {stats.occupancy}% full</small>
                   </button>
@@ -1169,10 +1260,10 @@ export default function App() {
                     <span>
                       <strong>{entry.slotCode}</strong> · {entry.zoneName} —{' '}
                       {entry.status === 'OFFERED'
-                        ? 'slot is free now, book it from the map!'
+                        ? '🎉 slot is FREE now — tap a green slot above to book it before someone else does!'
                         : `position ${entry.position} in the queue`}
                     </span>
-                    <button className="ghost" onClick={() => leaveWaitlist(entry)}>Leave</button>
+                    <button className="ghost" disabled={busy} onClick={() => leaveWaitlist(entry)}>{busyAction === `leave-${entry.id}` ? 'Leaving…' : 'Leave'}</button>
                   </div>
                 ))}
                 <p className="muted">When a waitlisted slot frees up (cancel, check-out or no-show release), the first person in the queue is notified first.</p>
@@ -1184,10 +1275,10 @@ export default function App() {
                 <div className="map-notice-actions">
                   {waitlistCandidate && (
                     <button className="primary" disabled={busy} onClick={joinWaitlist}>
-                      Join waitlist for {waitlistCandidate.slot.code}
+                      {busyAction === 'waitlist-join' ? 'Joining…' : `Join waitlist for ${waitlistCandidate.slot.code}`}
                     </button>
                   )}
-                  <button className="ghost" onClick={clearMapNotice}>Close</button>
+                  <button className="ghost" disabled={busy} onClick={clearMapNotice}>Close</button>
                 </div>
               </div>
             )}
@@ -1220,7 +1311,7 @@ export default function App() {
               ))}
             </div>
             {faultCharger && (
-              <div className="card sheet">
+              <div className="card sheet" id="fault-sheet">
                 <h2>Report fault · {faultCharger.code} · {faultCharger.zone}</h2>
                 <p className="muted">An idle charger goes under maintenance immediately, so nobody books a broken charger. Admin is notified.</p>
                 <div className="form-grid">
@@ -1230,14 +1321,14 @@ export default function App() {
                     </select>
                   </label>
                   <label>What happened?
-                    <input value={faultDescription} maxLength={500}
+                    <input id="fault-description" value={faultDescription} maxLength={500}
                       onChange={(e) => setFaultDescription(e.target.value)}
                       placeholder="e.g. Plugged in, charging not starting" />
                   </label>
                 </div>
                 <div className="actions">
-                  <button className="primary" disabled={busy} onClick={submitFaultReport}>Send fault report</button>
-                  <button className="ghost" onClick={() => setFaultCharger(null)}>Cancel</button>
+                  <button className="primary" disabled={busy} onClick={submitFaultReport}>{busyAction === 'fault-submit' ? 'Sending…' : 'Send fault report'}</button>
+                  <button className="ghost" disabled={busy} onClick={() => setFaultCharger(null)}>Cancel</button>
                 </div>
               </div>
             )}
@@ -1269,8 +1360,8 @@ export default function App() {
                     {session.status === 'CHARGING' && <p className="muted">Charging for {session.elapsedMinutes} min · stop any time, billing is by kWh actually delivered</p>}
                     {session.status === 'SCHEDULED' && <p className="muted">Booked — tap Start charging when you plug in</p>}
                     <div className="actions">
-                      {session.status === 'SCHEDULED' && <button className="primary small" disabled={busy} onClick={() => chargingAction(session, 'start')}>Start charging</button>}
-                      {session.status === 'CHARGING' && <button className="primary small" disabled={busy} onClick={() => chargingAction(session, 'stop')}>Stop charging</button>}
+                      {session.status === 'SCHEDULED' && <button className="primary small" disabled={busy} onClick={() => chargingAction(session, 'start')}>{busyAction === `charge-${session.id}-start` ? 'Starting…' : 'Start charging'}</button>}
+                      {session.status === 'CHARGING' && <button className="primary small" disabled={busy} onClick={() => chargingAction(session, 'stop')}>{busyAction === `charge-${session.id}-stop` ? 'Stopping…' : 'Stop charging'}</button>}
                     </div>
                   </div>
                 </article>
@@ -1292,7 +1383,7 @@ export default function App() {
             <div className="section-head"><div><h1>My bookings</h1><p>{mode === 'live' ? 'Saved in the backend database · show the QR pass at the gate' : `Wallet balance ${money(user.wallet)} · show the QR pass at the gate`}</p></div></div>
             {bookings.length === 0 && <div className="card"><p>No bookings yet. Book a parking slot or an EV charger to see it here.</p></div>}
             {payTarget && (
-              <div className="card sheet">
+              <div className="card sheet" id="pay-sheet">
                 <h2>Pay for {payTarget.id}</h2>
                 <p className="muted">{payTarget.title} · booking {money(payTarget.amount)}
                   {(payTarget.fineAmount || 0) > 0 ? ` + overstay fine ${money(payTarget.fineAmount)}` : ''}
@@ -1329,9 +1420,9 @@ export default function App() {
                         ? <span className="pill success">PAID · {receipt.transactionId}</span>
                         : ['CONFIRMED', 'ACTIVE', 'COMPLETED'].includes(booking.status)
                           && <button className="primary small" disabled={busy} onClick={() => { setPayTarget(booking); setPayMethod('WALLET'); }}>Pay {money(booking.totalDue ?? booking.amount)}</button>}
-                      {booking.status === 'CONFIRMED' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-in', 'ACTIVE', `Checked in for ${booking.title}.`)}>Check in</button>}
-                      {booking.status === 'ACTIVE' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-out', 'COMPLETED', `Checked out of ${booking.title}. Receipt sent.`)}>Check out</button>}
-                      {['CONFIRMED', 'ACTIVE'].includes(booking.status) && <button className="ghost small" disabled={busy} onClick={() => updateBooking(booking, 'cancel', 'CANCELLED', `${booking.title} cancelled and the slot was released.`)}>Cancel</button>}
+                      {booking.status === 'CONFIRMED' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-in', 'ACTIVE', `Checked in for ${booking.title} — enjoy your parking!`)}>{busyAction === `booking-${booking.id}-check-in` ? 'Checking in…' : 'Check in'}</button>}
+                      {booking.status === 'ACTIVE' && <button className="primary small" disabled={busy} onClick={() => updateBooking(booking, 'check-out', 'COMPLETED', `Checked out of ${booking.title} — slot released. Pay below if not paid yet.`)}>{busyAction === `booking-${booking.id}-check-out` ? 'Checking out…' : 'Check out'}</button>}
+                      {['CONFIRMED', 'ACTIVE'].includes(booking.status) && <button className="ghost small" disabled={busy} onClick={() => updateBooking(booking, 'cancel', 'CANCELLED', `${booking.title} cancelled — slot released for the waitlist.`)}>{busyAction === `booking-${booking.id}-cancel` ? 'Cancelling…' : 'Cancel'}</button>}
                     </div>
                   </div>
                 </article>
@@ -1358,7 +1449,7 @@ export default function App() {
           <section>
             <div className="section-head">
               <div><h1>Notifications</h1><p>{unread} unread</p></div>
-              <button className="ghost" onClick={markAllRead}>Mark all read</button>
+              <button className="ghost" disabled={busy} onClick={markAllRead}>{busyAction === 'mark-read' ? 'Marking…' : 'Mark all read'}</button>
             </div>
             {notifications.length === 0 && <div className="card"><p>No notifications yet.</p></div>}
             <div className="booking-list">
@@ -1377,17 +1468,33 @@ export default function App() {
         )}
 
         {view === 'admin' && user.role === 'ADMIN' && (
-          <Admin zones={zones} chargers={chargers} totals={totals} summary={mode === 'live' ? adminSummary : null} faultReports={adminFaultReports} busy={busy} onResolveFault={resolveFault} />
+          <Admin zones={zones} chargers={chargers} totals={totals} summary={mode === 'live' ? adminSummary : null} faultReports={adminFaultReports} busy={busy} busyAction={busyAction} onResolveFault={resolveFault} />
         )}
       </main>
 
       <footer>CampusPark EV · Final year project · {backendLive ? '🟢 LIVE — connected to Spring Boot backend' : mode === 'live' ? '🔴 Backend connection lost' : '🟡 DEMO mode — start the backend on :8080 for live data'}</footer>
-      {toast && <div className="toast" role="status">{toast}</div>}
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
 
-function Login({ onLogin, onRegister, toast, busy }) {
+/** Top-of-screen result toasts: stacked, colour-coded, closable. They can
+ *  never hide behind the bottom floating slot card. */
+function ToastStack({ toasts, onDismiss }) {
+  if (!toasts.length) return null;
+  return (
+    <div className="toast-stack" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast ${t.tone}`} role="status">
+          <span>{t.message}</span>
+          <button type="button" aria-label="Dismiss message" onClick={() => onDismiss(t.id)}>✕</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Login({ onLogin, onRegister, toasts, onDismissToast, busy }) {
   const [authView, setAuthView] = useState('login');
   const [campusId, setCampusId] = useState('STU-2026-001');
   const [password, setPassword] = useState('demo123');
@@ -1453,7 +1560,7 @@ function Login({ onLogin, onRegister, toast, busy }) {
             onBackToLogin={() => setAuthView('login')} />
         )}
       </div>
-      {toast && <div className="toast" role="status">{toast}</div>}
+      <ToastStack toasts={toasts} onDismiss={onDismissToast} />
     </div>
   );
 }
@@ -1760,7 +1867,7 @@ function Home({ user, zones, chargers, totals, mode, go, recommendation, onBookR
       <div className="two-col">
         <GreenCard green={green} mode={mode} onEarn={() => go('ev')} />
         <RecommendationCard recommendation={recommendation} mode={mode}
-          backendLive={mode === 'live'} onBook={onBookRecommended} compact />
+          backendLive={mode === 'live'} busy={false} onBook={onBookRecommended} compact />
       </div>
     </section>
   );
@@ -1771,7 +1878,7 @@ function Home({ user, zones, chargers, totals, mode, go, recommendation, onBookR
  * come from the backend (GET /api/parking/recommendation); in DEMO mode the
  * same rules run on sample data and the card says so.
  */
-function RecommendationCard({ recommendation, mode, backendLive, onBook, compact = false }) {
+function RecommendationCard({ recommendation, mode, backendLive, onBook, compact = false, busy = false }) {
   const sourceLabel = mode === 'live'
     ? (backendLive ? '🟢 LIVE pick from backend data' : '🔴 Last live pick — backend connection lost')
     : '🟡 DEMO sample pick — start the backend for a live recommendation';
@@ -1811,11 +1918,11 @@ function RecommendationCard({ recommendation, mode, backendLive, onBook, compact
       {recommendation.basedOn && <p className="muted">{recommendation.basedOn}</p>}
       <p className="muted">{sourceLabel}</p>
       <div className="actions">
-        <button className="primary" onClick={() => onBook(recommendation)}>
+        <button className="primary" disabled={busy} onClick={() => onBook(recommendation)}>
           Book slot {recommendation.slotCode}
         </button>
         {!compact && (recommendation.alternatives || []).map((alt) => (
-          <button key={alt.slotCode} className="ghost" onClick={() => onBook(alt)}>
+          <button key={alt.slotCode} className="ghost" disabled={busy} onClick={() => onBook(alt)}>
             Alternative: {alt.zoneName} {alt.slotCode} · {money(alt.hourlyRate)}/hr
           </button>
         ))}
@@ -2032,9 +2139,15 @@ function GreenCard({ green, mode, onEarn }) {
 }
 
 function BookingSheet({ title, date, setDate, startTime, setStartTime, duration, setDuration, isPeak, isSolar, extra, price, priceNote, onConfirm, onClose, busy }) {
+  // The sheet renders below the map/list the user just tapped — scroll it
+  // into view so selecting a slot visibly does something (31 Dec audit).
+  const sheetRef = useRef(null);
+  useEffect(() => {
+    sheetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [title]);
   return (
-    <div className="card sheet">
-      <div className="charger-head"><h2>{title}</h2><button className="ghost small" onClick={onClose}>Close</button></div>
+    <div className="card sheet" ref={sheetRef}>
+      <div className="charger-head"><h2>{title}</h2><button className="ghost small" disabled={busy} onClick={onClose}>Close</button></div>
       <div className="form-grid">
         <label>Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
         <label>Start time
@@ -2060,7 +2173,7 @@ function BookingSheet({ title, date, setDate, startTime, setStartTime, duration,
   );
 }
 
-function Admin({ zones, chargers, totals, summary, faultReports = [], busy, onResolveFault }) {
+function Admin({ zones, chargers, totals, summary, faultReports = [], busy, busyAction = '', onResolveFault }) {
   const occupancy = totals.total ? Math.round(((totals.total - totals.available) / totals.total) * 100) : 0;
   const live = Boolean(summary);
   const peakHours = live
@@ -2122,7 +2235,7 @@ function Admin({ zones, chargers, totals, summary, faultReports = [], busy, onRe
             {report.status === 'OPEN' && (
               <div className="actions">
                 <button className="primary small" disabled={busy} onClick={() => onResolveFault(report)}>
-                  Mark resolved · charger available
+                  {busyAction === `fault-${report.id}` ? 'Resolving…' : 'Mark resolved · charger available'}
                 </button>
               </div>
             )}
