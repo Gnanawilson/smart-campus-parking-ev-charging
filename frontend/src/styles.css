@@ -207,15 +207,20 @@ input:disabled, select:disabled { background: #f3f6f4; color: var(--muted); }
     linear-gradient(160deg, #cdeed6, #e7f6ec 55%, #d3eedb);
   border: 2px solid #a9d8ba;
   grid-template-columns: 1fr 52px 1fr;
+  /* NOTE: every named area must be one rectangle. The vertical road is
+     split by the ring road, so it needs two names (roadv1/roadv2) —
+     reusing one name in both rows makes the browser drop the whole
+     grid-template-areas and the zones land off-canvas (31 Dec bug). */
   grid-template-areas:
-    "blocka roadv library"
+    "blocka roadv1 library"
     "roadh roadh roadh"
-    "blockb roadv hostel"
+    "blockb roadv2 hostel"
     "gate gate gate";
 }
 .map-blocka { grid-area: blocka; } .map-library { grid-area: library; }
 .map-blockb { grid-area: blockb; } .map-hostel { grid-area: hostel; }
-.map-road-v { grid-area: roadv; } .map-road-h { grid-area: roadh; }
+.map-road-v1 { grid-area: roadv1; } .map-road-v2 { grid-area: roadv2; }
+.map-road-h { grid-area: roadh; }
 .map-gate { grid-area: gate; }
 .map-zone { background: rgba(255,255,255,.88); border: 1.5px solid #b7dcc4; border-radius: 14px; padding: 12px; margin: 6px; box-shadow: 0 6px 16px rgba(6,61,46,.08); }
 .map-zone-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }

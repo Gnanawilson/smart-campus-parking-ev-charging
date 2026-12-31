@@ -333,7 +333,8 @@ export default function App() {
   const [liveRecommendation, setLiveRecommendation] = useState(null);
   const [livePrediction, setLivePrediction] = useState(null);
   const [greenSummary, setGreenSummary] = useState(null);
-  const [parkingView, setParkingView] = useState('map');
+  // Wilson 31 Dec: Slot list first (default), Campus map next.
+  const [parkingView, setParkingView] = useState('list');
   const [mapNotice, setMapNotice] = useState('');
   const [waitlistEntries, setWaitlistEntries] = useState([]);
   const [waitlistCandidate, setWaitlistCandidate] = useState(null);
@@ -1080,12 +1081,12 @@ export default function App() {
               onBook={bookRecommended} />
 
             <div className="view-toggle" role="tablist" aria-label="Parking view">
-              <button role="tab" aria-selected={parkingView === 'map'}
-                className={parkingView === 'map' ? 'active' : ''}
-                onClick={() => setParkingView('map')}>🗺️ Campus map</button>
               <button role="tab" aria-selected={parkingView === 'list'}
                 className={parkingView === 'list' ? 'active' : ''}
                 onClick={() => setParkingView('list')}>☰ Slot list</button>
+              <button role="tab" aria-selected={parkingView === 'map'}
+                className={parkingView === 'map' ? 'active' : ''}
+                onClick={() => setParkingView('map')}>🗺️ Campus map</button>
             </div>
 
             {parkingView === 'map' && (
@@ -1872,8 +1873,17 @@ const MAP_LAYOUT = [
 
 function CampusMap({ zones, prediction, selectedSlot, recommendedSlotCode, onSelect, onUnavailable }) {
   const byCode = Object.fromEntries(zones.map((z) => [z.code, z]));
-  const placed = MAP_LAYOUT.map((spot) => ({ ...spot, zone: byCode[spot.code] })).filter((spot) => spot.zone);
-  const extras = zones.filter((z) => !MAP_LAYOUT.some((spot) => spot.code === z.code));
+  // Place by zone code; if a code ever changes on the backend, fall back to
+  // zone order so the bays still render instead of an empty map.
+  const used = new Set();
+  const placed = MAP_LAYOUT.map((spot, i) => {
+    const zone = byCode[spot.code] && !used.has(byCode[spot.code].id)
+      ? byCode[spot.code]
+      : zones.find((z, zi) => zi >= i && !used.has(z.id)) || zones.find((z) => !used.has(z.id));
+    if (zone) used.add(zone.id);
+    return { ...spot, zone };
+  }).filter((spot) => spot.zone);
+  const extras = zones.filter((z) => !used.has(z.id));
   return (
     <div className="card campus-map-card">
       <div className="charger-head">
@@ -1925,7 +1935,8 @@ function CampusMap({ zones, prediction, selectedSlot, recommendedSlotCode, onSel
             </section>
           );
         })}
-        <div className="map-road map-road-v" aria-hidden="true"><span>Main road</span></div>
+        <div className="map-road map-road-v map-road-v1" aria-hidden="true"><span>Main road</span></div>
+        <div className="map-road map-road-v map-road-v2" aria-hidden="true"><span>Main road</span></div>
         <div className="map-road map-road-h" aria-hidden="true"><span>Ring road</span></div>
         <div className="map-gate" aria-hidden="true">🚪 Main gate · Security check · QR pass scan</div>
       </div>
